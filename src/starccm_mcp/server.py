@@ -132,8 +132,13 @@ async def starccm_sim_monitors(
     """Residual and report monitors stored in a .sim file.
 
     Without `name`: list of monitors with class, linked report, current value and number of stored samples.
-    With `name`: the stored history (x = iteration or time, y = monitor value) for the last `last` samples.
+    With `name`: the stored history (x = iteration or time) for the last `last` samples.
     Use it to check convergence or read the final value of a force coefficient without opening STAR-CCM+.
+
+    Values stored in the .sim are raw (`current_value_raw`, `y_raw`). With automatic normalization, the
+    Residuals plot in STAR-CCM+ shows them divided by `normalization_factor`: those are
+    `current_value_normalized` and `y_normalized`, the values to compare with the plot. They are null when
+    the factor is not set yet, when normalization is 'off', or when it is 'manual' (labelled, not applied).
     """
     try:
         sim = await _sim(path)
