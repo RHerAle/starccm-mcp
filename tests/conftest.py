@@ -80,7 +80,8 @@ STATE = [
 ]
 
 # Layout of files whose StarVersion is 2210 (also seen in 2021.1.1 and 2020.2.1): the Boundary record holds
-# BoundaryType itself and has no StageableConditionType.
+# BoundaryType itself and has no StageableConditionType. In 2210 and 2021.1.1 a monitor has no MultiYAxisData: its
+# own YAxisData points at the history array.
 STATE_2210 = [
     "{'ClassName': 'StarVersion', 'PresentationVersion': '2210', 'ReleaseNumber': '17.06.007'}",
     "",
@@ -88,7 +89,7 @@ STATE_2210 = [
     *STATE[3:6],
     "{'AllowPerPartValues': false, 'BoundaryType': 6L, 'ClassName': 'star.common.Boundary', 'Index': 18, "
     "'Objects': 7L, 'PresentationName': 'inlet', 'Region': 3L, 'Topology': 0}",  # 4
-    *STATE[7:],
+    *(s.replace("'MultiYAxisData': 19L", "'YAxisData': 20L") for s in STATE[7:]),
 ]
 
 

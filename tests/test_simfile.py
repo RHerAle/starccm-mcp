@@ -108,6 +108,15 @@ def test_boundary_type_on_the_boundary_record(sim_2210_path):
     assert b["values"]["MachNumberProfile"]["value"] == 0.7
 
 
+def test_monitor_history_on_the_monitor_record(sim_2210_path):
+    """Layout seen in 2021.1.1 and 2210: the monitor's own YAxisData points at the array, no MultiYAxisData."""
+    sim = simfile.open_sim(str(sim_2210_path))
+    s = simfile.monitor_series(sim, "CD Monitor")
+    assert (s["x"], s["y_raw"]) == ([1.0, 2.0, 3.0], {"YAxisData": [0.5, 0.25, 0.125]})
+    c = simfile.monitor_series(sim, "Continuity", last=2)
+    assert (c["y_raw"], c["y_normalized"]) == ({"YAxisData": [0.25, 0.125]}, {"YAxisData": [0.5, 0.25]})
+
+
 def test_not_a_sim(tmp_path):
     p = tmp_path / "x.sim"
     p.write_text("hello")

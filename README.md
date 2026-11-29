@@ -114,6 +114,10 @@ Siemens does not document the format. This is what was observed on files saved b
   directly on the Boundary record in files from 2020.2.1, 2021.1.1 and 2210. The reader handles both layouts.
 - Monitor histories are `MasterArray<Float8>` records. Their `dataKey` is the absolute byte offset of a
   one-line header followed by little-endian doubles.
+- In files from 2502 and 2510 a monitor reaches its y history through `MultiYAxisData`, a `YAxisValues` record
+  whose keys are labels (`YAxisData` in the files checked). The 2310 files checked also have `MultiYAxisData`, with
+  no keys and no stored samples. Files from 2021.1.1 and 2210 have no `MultiYAxisData`: the monitor's own
+  `YAxisData` points at the array. The reader handles both layouts and labels the old one `YAxisData` too.
 - Monitor values in the file (`CurrentValue` and the histories) are raw. With automatic normalization,
   STAR-CCM+ divides them by the `NormalizationFactor` of the `MonitorNormalizationAutoType` record that
   `NormalizeFactor` points at. That is what the Residuals plot and `PlotableMonitor.getAllYValues()` show.
