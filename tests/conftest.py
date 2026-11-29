@@ -28,7 +28,7 @@ STATE = [
     "{'ClassName': 'star.common.ScalarGlobalParameter', 'PresentationName': 'M', 'Quantity': 14L}",  # 13
     "{'ClassName': 'star.common.ScalarPhysicalQuantity', 'Value': 0.7, 'Units': 0L}",  # 14
     "{'ClassName': 'star.common.Units', 'PresentationName': 'm/s'}",  # 15
-    "{'ClassName': 'star.base.report.MonitorManager', 'Keys': [17L, 35L, 38L, 40L]}",  # 16
+    "{'ClassName': 'star.base.report.MonitorManager', 'Keys': [17L, 35L, 38L, 40L, 42L]}",  # 16
     "{'ClassName': 'star.base.report.ReportMonitor', 'PresentationName': 'CD Monitor', 'XAxisData': 18L, "
     "'MultiYAxisData': 19L, 'Report': 21L}",  # 17
     "{'ClassName': 'MasterArray<Float8>', 'dataKey': XKEYL, 'size': 3L}",  # 18
@@ -74,6 +74,9 @@ STATE = [
     "{'ClassName': 'star.common.ResidualMonitor', 'PresentationName': 'Tke', 'CurrentValue': 0.125, "
     "'XAxisData': 18L, 'MultiYAxisData': 19L, 'NormalizeFactor': 41L}",  # 40
     "{'ClassName': 'star.base.report.MonitorNormalizationManualType', 'NormalizationFactor': 2.0}",  # 41
+    "{'ClassName': 'star.base.report.ReportMonitor', 'PresentationName': 'CL Monitor', 'XAxisData': 18L, "
+    "'MultiYAxisData': 19L, 'NormalizeFactor': 43L}",  # 42
+    "{'ClassName': 'star.base.report.MonitorNormalizationOffType'}",  # 43
 ]
 
 # Layout of files whose StarVersion is 2210 (also seen in 2021.1.1 and 2020.2.1): the Boundary record holds
