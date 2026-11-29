@@ -101,20 +101,20 @@ async def starccm_sim_boundaries(
     For each boundary: region, name, type (e.g. FreeStreamBoundary, WallBoundary, StagnationBoundary),
     selected options and the active values with method, definition, value and units (e.g. Mach number
     '${Minlet}' = 0.8). Options are stored as indices (options_selected_index). When the local Java API
-    reference is available, `options` also gives a label, assuming the index follows the declaration order
-    of <Option>.Type (checked on FlowDirectionOption, FreeStreamOption and KwTurbSpecOption).
+    reference is available, `options` also gives a label: the <Option>.Type constant whose int constant on
+    <Option> equals the index (WallThermalOption.ADIABATIC = 2). Indices without such a constant stay 'index N'.
     """
     try:
         sim = await _sim(path)
         out = simfile.boundaries(sim, region, name)
-        labels: dict[str, list[str] | None] = {}
+        labels: dict[str, dict[int, str] | None] = {}
         for b in out:
             named = {}
             for opt, i in b["options_selected_index"].items():
                 if opt not in labels:
                     labels[opt] = await asyncio.to_thread(docs.option_names, opt)
                 lab = labels[opt]
-                named[opt] = lab[i] if lab and isinstance(i, int) and 0 <= i < len(lab) else f"index {i}"
+                named[opt] = lab.get(i, f"index {i}") if lab and isinstance(i, int) else f"index {i}"
             b["options"] = named
         return _json(out) if out else "No boundaries matched. Use starccm_sim_overview to see region names."
     except Exception as e:
