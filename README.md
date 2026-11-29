@@ -119,8 +119,8 @@ Siemens does not document the format. This is what was observed on files saved b
   `NormalizeFactor` points at. That is what the Residuals plot and `PlotableMonitor.getAllYValues()` show.
   Checked against a running 2502 session: 5 residual monitors, 9 samples each, equal to within 3e-16. The
   reader only uses the factor once `MaxProbedSamples` reaches `NormalizationIndex`, because a 2210 file with no
-  stored samples had a placeholder factor of 1.0. Manual normalization is labelled but not applied, because it
-  has not been checked.
+  stored samples had `MaxProbedSamples` 0 and a factor of 1.0. Manual normalization is labelled but not
+  applied, because it has not been checked.
 
 Only the object state is parsed, never the mesh or the solution arrays. On the author's machine, a 253 MB
 `.sim` with 1.6 MB of object state opens in about 0.6 s, and a 14 MB one with 2.5 MB of state in about 1.4 s.

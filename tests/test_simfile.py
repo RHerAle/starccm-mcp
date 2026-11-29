@@ -15,7 +15,7 @@ def test_overview(sim_path):
     assert o["current_iteration"] == 3
     assert o["volume_mesh"]["cells"] == 1234
     assert o["regions"] == ["fluid"]
-    assert o["monitors"] == ["CD Monitor", "Continuity", "Energy", "Tke"]
+    assert o["monitors"] == ["CD Monitor", "Continuity", "Energy", "Tke", "CL Monitor"]
     crit = o["stopping_criteria"][0]
     assert crit["used"] is True and crit["satisfied"] is False
     assert crit["settings"]["MaximumNumberSteps"]["value"] == 1000.0
@@ -56,8 +56,8 @@ def test_residuals_raw_and_normalized(sim_path):
     s = simfile.monitor_series(sim, "Continuity", last=3)
     assert s["y_raw"]["YAxisData"] == [0.5, 0.25, 0.125]
     assert s["y_normalized"]["YAxisData"] == [1.0, 0.5, 0.25]
-    # Labelled only: factor not set yet, manual normalization, and a monitor with no normalization fields.
-    for name, kind in (("Energy", "auto"), ("Tke", "manual"), ("CD Monitor", None)):
+    # Labelled only: factor not set yet, manual, off, and a monitor with no normalization fields.
+    for name, kind in (("Energy", "auto"), ("Tke", "manual"), ("CL Monitor", "off"), ("CD Monitor", None)):
         m = mons[name]
         assert (m["normalization"], m["normalization_factor"], m["current_value_normalized"]) == (kind, None, None)
         assert simfile.monitor_series(sim, name)["y_normalized"] is None

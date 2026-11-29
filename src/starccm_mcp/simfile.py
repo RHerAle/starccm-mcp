@@ -20,8 +20,8 @@ The format is not documented by Siemens. What follows was observed on files save
 - Monitor values in the file (CurrentValue and the history arrays) are raw. With automatic normalization,
   STAR-CCM+ divides them by the NormalizationFactor of the MonitorNormalizationAutoType record that NormalizeFactor
   points at, and that quotient is what PlotableMonitor.getAllYValues() returns. Checked against a running 2502
-  session: 5 residual monitors, 9 samples each, equal to within 3e-16. In the 2502 and 2510 files checked, the
-  factor is the largest of the first NormalizationIndex samples. A 2210 file with no stored samples had
+  session: 5 residual monitors, 9 samples each, equal to within 3e-16. In the 2210, 2502 and 2510 files checked,
+  the factor is the largest of the first NormalizationIndex samples. A 2210 file with no stored samples had
   MaxProbedSamples 0 and a factor of 1.0, so the factor is only used once MaxProbedSamples reaches
   NormalizationIndex.
 
@@ -335,8 +335,9 @@ _NORMALIZATION = {"MonitorNormalizationAutoType": "auto", "MonitorNormalizationM
 def _normalization(sim: SimFile, d: dict) -> tuple[str | None, float | None]:
     """Normalization type of a monitor record and, for automatic normalization only, its factor.
 
-    The factor is None until MaxProbedSamples reaches NormalizationIndex (it is a placeholder 1.0 before that).
-    Manual normalization is labelled but its factor is not applied: no file using it has been checked.
+    The factor is None until MaxProbedSamples reaches NormalizationIndex (a 2210 file with no stored samples had
+    MaxProbedSamples 0 and a factor of 1.0). Manual normalization is labelled but its factor is not applied: no
+    file using it has been checked.
     """
     f = sim.rec(d.get("NormalizeFactor"))
     kind = _NORMALIZATION.get(short(f.get("ClassName", ""))) if f else None
