@@ -38,7 +38,7 @@ for you.
 | `starccm_session_info` | Read-only snapshot of a running simulation | yes |
 | `starccm_run_macro` | Run a checked Java macro on a running simulation | yes |
 
-¹ Option names, such as `Components` instead of `index 1`, are looked up in the local Java API reference when it is installed.
+¹ Option names, such as `Components` instead of `index 1`, are looked up in the local Java API reference when it is installed. An index the reference gives no value for stays as `index N`.
 
 ## Install
 

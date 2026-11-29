@@ -22,6 +22,7 @@ from . import paths
 _LOCK = threading.Lock()
 _MANUAL: list[dict] | None = None
 _JAVADOC: dict[str, list[str]] | None = None
+_INT_CONSTANTS: dict[str, dict[str, int]] | None = None
 
 
 def _html_text(s: str) -> tuple[str, str]:
@@ -129,25 +130,52 @@ def _class_page(rel: str) -> dict:
     return {"class": qualified, "inheritance": [c for c in chain if c], "signatures": sigs, "inherited": inherited}
 
 
-def option_names(option_class: str) -> list[str] | None:
-    """Labels of <Option>.Type in declaration order, e.g. FlowDirectionOption -> Boundary-Normal, Components, Angles.
+def _int_constants() -> dict[str, dict[str, int]]:
+    """`public static final int` fields per qualified class name, from the javadoc's constant-values page."""
+    global _INT_CONSTANTS
+    with _LOCK:
+        if _INT_CONSTANTS is None:
+            f = paths.javadoc_dir() / "constant-values.html"
+            s = f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
+            out: dict[str, dict[str, int]] = {}
+            for m in re.finditer(r'<code id="([\w.]+)\.(\w+)">public&nbsp;static&nbsp;final&nbsp;int</code></div>\s*'
+                                 r'<div[^>]*><code>.*?</code></div>\s*<div[^>]*><code>(-?\d+)</code>', s):
+                out.setdefault(m.group(1), {})[m.group(2)] = int(m.group(3))
+            _INT_CONSTANTS = out
+        return _INT_CONSTANTS
 
-    In .sim files an option is stored as 'Selected': <index>. On FlowDirectionOption the index matched this order
-    (Components on a Free Stream with an angle-of-attack vector, Boundary-Normal on a stagnation inlet).
+
+def option_names(option_class: str) -> dict[int, str] | None:
+    """Stored value -> label of an option, e.g. WallThermalOption -> {0: Heat Flux, 1: Temperature, 2: Adiabatic, ...}.
+
+    In .sim files an option is stored as 'Selected': <value>. The value is the int constant of the same name on the
+    option class (WallThermalOption.ADIABATIC = 2), not the position in <Option>.Type, where ADIABATIC comes fourth.
+    Checked against a running 2502 session on WallThermalOption, LimiterMethodOption and
+    SolverStoppingCriterionLogicalOption. A constant with no int counterpart gets no label, so the caller shows the
+    bare index instead of a guess.
     """
     try:
         idx = _javadoc()
+        rel = (idx.get(option_class + ".Type") or [None])[0]
+        if not rel:
+            return None
+        ints = _int_constants().get(re.sub(r"[\\/]", ".", rel[: -len(".Type.html")]))
+        if not ints:
+            return None
+        s = (paths.javadoc_dir() / rel).read_text(encoding="utf-8", errors="replace")
     except paths.NotFound:
         return None
-    rel = (idx.get(option_class + ".Type") or [None])[0]
-    if not rel:
-        return None
-    s = (paths.javadoc_dir() / rel).read_text(encoding="utf-8", errors="replace")
-    labels = []
+    labels: dict[int, str] = {}
+    clash: set[int] = set()
     for sig in (_clean(x) for x in re.findall(r'<div class="member-signature">(.*?)</div>', s, re.S)):
         m = re.match(r'@StarField\("([^"]*)"\)\s+public static final \S+ (\w+)$', sig)
-        if m:
-            labels.append(m.group(1) or m.group(2))
+        if m and m.group(2) in ints:
+            v = ints[m.group(2)]
+            if v in labels:
+                clash.add(v)
+            labels[v] = m.group(1) or m.group(2)
+    for v in clash:
+        del labels[v]
     return labels or None
 
 
