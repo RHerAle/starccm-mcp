@@ -15,7 +15,7 @@ def test_overview(sim_path):
     assert o["current_iteration"] == 3
     assert o["volume_mesh"]["cells"] == 1234
     assert o["regions"] == ["fluid"]
-    assert o["monitors"] == ["CD Monitor"]
+    assert o["monitors"] == ["CD Monitor", "Continuity", "Energy", "Tke"]
     crit = o["stopping_criteria"][0]
     assert crit["used"] is True and crit["satisfied"] is False
     assert crit["settings"]["MaximumNumberSteps"]["value"] == 1000.0
@@ -41,9 +41,27 @@ def test_monitor_series(sim_path):
     assert simfile.monitors(sim)[0]["report"] == "CD"
     s = simfile.monitor_series(sim, "cd monitor", last=2)
     assert s["x"] == [2.0, 3.0]
-    assert s["y"]["YAxisData"] == [0.25, 0.125]
+    assert s["y_raw"]["YAxisData"] == [0.25, 0.125]
     with pytest.raises(KeyError):
         simfile.monitor_series(sim, "nope")
+
+
+def test_residuals_raw_and_normalized(sim_path):
+    """The .sim stores raw residuals; with auto normalization the plot divides them by the stored factor."""
+    sim = simfile.open_sim(str(sim_path))
+    mons = {m["name"]: m for m in simfile.monitors(sim)}
+    cont = mons["Continuity"]
+    assert (cont["current_value_raw"], cont["normalization"], cont["normalization_factor"]) == (0.125, "auto", 0.5)
+    assert cont["current_value_normalized"] == 0.25
+    s = simfile.monitor_series(sim, "Continuity", last=3)
+    assert s["y_raw"]["YAxisData"] == [0.5, 0.25, 0.125]
+    assert s["y_normalized"]["YAxisData"] == [1.0, 0.5, 0.25]
+    # Labelled only: factor not set yet, manual normalization, and a monitor with no normalization fields.
+    for name, kind in (("Energy", "auto"), ("Tke", "manual"), ("CD Monitor", None)):
+        m = mons[name]
+        assert (m["normalization"], m["normalization_factor"], m["current_value_normalized"]) == (kind, None, None)
+        assert simfile.monitor_series(sim, name)["y_normalized"] is None
+    assert mons["Energy"]["current_value_raw"] == 0.125
 
 
 def test_find_and_settings(sim_path):

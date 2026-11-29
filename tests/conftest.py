@@ -28,7 +28,7 @@ STATE = [
     "{'ClassName': 'star.common.ScalarGlobalParameter', 'PresentationName': 'M', 'Quantity': 14L}",  # 13
     "{'ClassName': 'star.common.ScalarPhysicalQuantity', 'Value': 0.7, 'Units': 0L}",  # 14
     "{'ClassName': 'star.common.Units', 'PresentationName': 'm/s'}",  # 15
-    "{'ClassName': 'star.base.report.MonitorManager', 'Keys': [17L]}",  # 16
+    "{'ClassName': 'star.base.report.MonitorManager', 'Keys': [17L, 35L, 38L, 40L]}",  # 16
     "{'ClassName': 'star.base.report.ReportMonitor', 'PresentationName': 'CD Monitor', 'XAxisData': 18L, "
     "'MultiYAxisData': 19L, 'Report': 21L}",  # 17
     "{'ClassName': 'MasterArray<Float8>', 'dataKey': XKEYL, 'size': 3L}",  # 18
@@ -58,6 +58,22 @@ STATE = [
     "{'ClassName': 'star.common.GridSequencingInit', 'IsEnabled': false, 'MaxGSIterations': 21, "
     "'MaxGSLevels': 10, 'Parent': 31L}",  # 33
     "{'ClassName': 'star.coupledflow.AutomaticCourantNumberControl', 'NCyclesHistory': [2, 2, 2]}",  # 34
+    # Residual monitors store raw values; NormalizeFactor points at the normalization in use. They share the
+    # history arrays 18 and 20 (raw y = 0.5, 0.25, 0.125).
+    "{'ClassName': 'star.common.ResidualMonitor', 'PresentationName': 'Continuity', 'CurrentValue': 0.125, "
+    "'XAxisData': 18L, 'MultiYAxisData': 19L, 'NormalizeFactor': 36L, 'NormalizeAutoFactor': 36L, "
+    "'NormalizeOption': 37L}",  # 35
+    "{'ClassName': 'star.base.report.MonitorNormalizationAutoType', 'MaxProbedSamples': 5, "
+    "'NormalizationFactor': 0.5, 'NormalizationIndex': 5}",  # 36
+    "{'ClassName': 'star.common.MonitorNormalizeOption', 'Selected': 1}",  # 37
+    # Auto normalization whose factor is not set yet (seen in a 2210 file with no stored samples).
+    "{'ClassName': 'star.common.ResidualMonitor', 'PresentationName': 'Energy', 'CurrentValue': 0.125, "
+    "'XAxisData': 18L, 'MultiYAxisData': 19L, 'NormalizeFactor': 39L}",  # 38
+    "{'ClassName': 'star.base.report.MonitorNormalizationAutoType', 'MaxProbedSamples': 0, "
+    "'NormalizationFactor': 1.0, 'NormalizationIndex': 5}",  # 39
+    "{'ClassName': 'star.common.ResidualMonitor', 'PresentationName': 'Tke', 'CurrentValue': 0.125, "
+    "'XAxisData': 18L, 'MultiYAxisData': 19L, 'NormalizeFactor': 41L}",  # 40
+    "{'ClassName': 'star.base.report.MonitorNormalizationManualType', 'NormalizationFactor': 2.0}",  # 41
 ]
 
 # Layout of files whose StarVersion is 2210 (also seen in 2021.1.1 and 2020.2.1): the Boundary record holds

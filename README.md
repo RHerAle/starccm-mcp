@@ -29,7 +29,7 @@ for you.
 | `starccm_sim_overview` | Version, iteration, mesh size, regions, continua and models, parameters, reports, monitors, stopping criteria and save history | no |
 | `starccm_sim_parameters` | Global parameters with definition, value and units | no |
 | `starccm_sim_boundaries` | Boundary types, options and active values (for example Mach `${Minlet}` = 0.8) | no¹ |
-| `starccm_sim_monitors` | List of monitors, or the stored history of one (residuals, CD, CL…) | no |
+| `starccm_sim_monitors` | List of monitors, or the stored history of one (residuals, CD, CL…), raw and, for residuals with automatic normalization, normalized as in the Residuals plot | no |
 | `starccm_sim_find` / `starccm_sim_object` | Find any object and show all its settings with references resolved | no |
 | `starccm_log_summary` / `starccm_log_tail` | Iteration table, grouped solver events, filtered tail | no |
 | `starccm_docs_search` / `starccm_docs_page` | Full-text search of the local user guide | yes |
@@ -114,6 +114,13 @@ Siemens does not document the format. This is what was observed on files saved b
   directly on the Boundary record in files from 2020.2.1, 2021.1.1 and 2210. The reader handles both layouts.
 - Monitor histories are `MasterArray<Float8>` records. Their `dataKey` is the absolute byte offset of a
   one-line header followed by little-endian doubles.
+- Monitor values in the file (`CurrentValue` and the histories) are raw. With automatic normalization,
+  STAR-CCM+ divides them by the `NormalizationFactor` of the `MonitorNormalizationAutoType` record that
+  `NormalizeFactor` points at. That is what the Residuals plot and `PlotableMonitor.getAllYValues()` show.
+  Checked against a running 2502 session: 5 residual monitors, 9 samples each, equal to within 3e-16. The
+  reader only uses the factor once `MaxProbedSamples` reaches `NormalizationIndex`, because a 2210 file with no
+  stored samples had a placeholder factor of 1.0. Manual normalization is labelled but not applied, because it
+  has not been checked.
 
 Only the object state is parsed, never the mesh or the solution arrays. On the author's machine, a 253 MB
 `.sim` with 1.6 MB of object state opens in about 0.6 s, and a 14 MB one with 2.5 MB of state in about 1.4 s.
