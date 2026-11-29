@@ -17,11 +17,15 @@ The format is not documented by Siemens. What follows was observed on files save
   Boundary record ('BoundaryType') in 2020.2.1, 2021.1.1 and 2210.
 - Arrays such as 'MasterArray<Float8>' (monitor histories) keep their data elsewhere in the file:
   'dataKey' is an absolute byte offset to a one-line header followed by little-endian doubles.
+- In files from 2502 and 2510 a monitor reaches its y history through MultiYAxisData, a YAxisValues record whose
+  keys are labels ('YAxisData' in the files checked). The 2310 files checked also have MultiYAxisData, with no keys
+  and no stored samples. In files from 2021.1.1 and 2210 there is no MultiYAxisData: the monitor's own YAxisData
+  points at the array, which has as many samples as XAxisData.
 - Monitor values in the file (CurrentValue and the history arrays) are raw. With automatic normalization,
   STAR-CCM+ divides them by the NormalizationFactor of the MonitorNormalizationAutoType record that NormalizeFactor
   points at, and that quotient is what PlotableMonitor.getAllYValues() returns. Checked against a running 2502
-  session: 5 residual monitors, 9 samples each, equal to within 3e-16. In the 2210, 2502 and 2510 files checked,
-  the factor is the largest of the first NormalizationIndex samples. A 2210 file with no stored samples had
+  session: 5 residual monitors, 9 samples each, equal to within 3e-16. In the 2021.1.1, 2210, 2502 and 2510 files
+  checked, the factor is the largest of the first NormalizationIndex samples. A 2210 file with no stored samples had
   MaxProbedSamples 0 and a factor of 1.0, so the factor is only used once MaxProbedSamples reaches
   NormalizationIndex.
 
@@ -370,8 +374,10 @@ def monitor_series(sim: SimFile, name: str, last: int | None = 50, stride: int =
     d = sim.rec(match[0])
     x = sim.array(d["XAxisData"])
     ys = sim.rec(d.get("MultiYAxisData"))
+    # 2502, 2510: YAxisValues maps labels to arrays. 2021.1.1, 2210: the monitor's YAxisData is the array.
+    pairs = zip(ys.get("keys", []), ys.get("values", [])) if ys else [("YAxisData", d.get("YAxisData"))]
     series = {}
-    for label, ref in zip(ys.get("keys", []), ys.get("values", [])):
+    for label, ref in pairs:
         if sim.is_ref(ref) and sim.cls(ref).startswith("MasterArray<Float8>"):
             series[label] = sim.array(ref)
     n = len(x)
