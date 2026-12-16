@@ -71,3 +71,11 @@ def cache_dir() -> Path:
     d = Path(base) / "starccm-mcp"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def jobs_dir() -> Path:
+    """Macros, logs and images of the jobs. Not under AppData: packaged apps, such as the Python of the Microsoft
+    Store, get a private copy of it that STAR-CCM+ cannot see."""
+    d = Path(os.environ.get("STARCCM_MCP_JOBS") or Path.home() / ".starccm-mcp" / "jobs")
+    d.mkdir(parents=True, exist_ok=True)
+    return d

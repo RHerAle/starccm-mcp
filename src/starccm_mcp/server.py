@@ -4,31 +4,35 @@
 # Additional terms under section 7 of the GPL apply: see NOTICE.
 """MCP server for Simcenter STAR-CCM+.
 
-Four groups of tools:
+Five groups of tools:
 - starccm_sim_*      read a .sim file directly (no STAR-CCM+, no licence, read-only)
 - starccm_log_*      read solver output logs
 - starccm_docs_* / starccm_api_lookup   search the user guide and Java API reference of the local install
-- starccm_session_* / starccm_run_macro  talk to a STAR-CCM+ server that is already running
+- starccm_session_* / starccm_run_macro / starccm_image  talk to a running STAR-CCM+ server
+- starccm_server_* / starccm_job_*  open and close servers without a GUI, and follow background work
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import docs, logs, paths, session, simfile
+from . import docs, jobs, logs, paths, session, simfile
 
 mcp = MCPServer("starccm_mcp", instructions=(
     "Tools for Simcenter STAR-CCM+. starccm_sim_* read .sim files without a licence; starccm_log_* read solver "
-    "logs; starccm_docs_* and starccm_api_lookup search the local documentation; starccm_session_* and "
-    "starccm_run_macro act on a running simulation. Before any macro: run starccm_session_info, check every "
-    "API call with starccm_api_lookup, and ask the user before setting allow_risky."))
+    "logs; starccm_docs_* and starccm_api_lookup search the local documentation; starccm_session_*, "
+    "starccm_run_macro and starccm_image act on a running simulation, with or without a GUI. starccm_server_start "
+    "opens a .sim without a GUI, so no screen control is needed; ask the user before opening one with a licence. "
+    "Before any macro: run starccm_session_info, check every API call with starccm_api_lookup, and ask the user "
+    "before setting allow_risky. For anything longer than a few minutes use background=True and starccm_job_status."))
 
 
 def _ro(title: str) -> ToolAnnotations:
@@ -284,27 +288,24 @@ async def starccm_api_lookup(
 @mcp.tool(name="starccm_session_list", annotations=_ro("List running STAR-CCM+ servers"))
 async def starccm_session_list() -> str:
     """Running STAR-CCM+ servers on this machine (Windows): port, server process, start time, connected
-    clients and, when a GUI is connected, the simulation name from its window title. Licence data is never
-    returned."""
+    clients and, when a GUI is connected, the simulation name from its window title (a window with several
+    simulations shows only one name). Servers opened by starccm_server_start carry their job and .sim path in
+    `started_by_mcp`. Licence data is never returned."""
     try:
         data = await asyncio.to_thread(session.list_sessions)
+        for s in data:
+            job = await asyncio.to_thread(jobs.own_server, s["port"], data)
+            if job and "ready" in job:  # while ours loads, another server may hold the port it asked for
+                s["started_by_mcp"] = {k: job[k] for k in ("job_id", "sim_path", "licence")}
         return _json(data) if data else "No STAR-CCM+ server is listening on ports 47827-47999."
     except Exception as e:
         raise ToolError(_error(e)) from e
 
 
-async def _check_port(port: int, expected_sim: str | None) -> str | None:
+async def _check_port(port: int) -> None:
     sessions = await asyncio.to_thread(session.list_sessions)
-    match = next((s for s in sessions if s["port"] == port), None)
-    if not match:
-        return f"No STAR-CCM+ server on port {port}. Running: {[s['port'] for s in sessions]}"
-    title_sim = match["simulation_from_window_title"]
-    if expected_sim and title_sim is None:
-        return (f"No GUI is connected to port {port}, so '{expected_sim}' cannot be confirmed from a window title. "
-                "Run starccm_session_info, compare the name, then call again without expected_sim. Nothing was run.")
-    if expected_sim and title_sim != expected_sim:
-        return f"Port {port} has '{title_sim}' open, not '{expected_sim}'. Nothing was run."
-    return None
+    if not any(s["port"] == port for s in sessions):
+        raise ToolError(f"Error: No STAR-CCM+ server on port {port}. Running: {[s['port'] for s in sessions]}")
 
 
 @mcp.tool(name="starccm_session_info", annotations=_ro("Inspect a running simulation"))
@@ -314,13 +315,11 @@ async def starccm_session_info(
 ) -> str:
     """Runs a built-in read-only macro on the server at localhost:<port> and returns the simulation name and
     path, workers, current iteration, regions and boundaries with types, continua and models, global
-    parameters (definition, value, units), reports, monitors and scenes. It takes some seconds because a
-    batch client has to start. Use it to confirm which simulation is open before running any other macro."""
+    parameters (definition, value, units), reports, monitors, scenes, plots and whether it is read-only. It takes
+    some seconds because a batch client has to start. Use it to confirm which simulation is open before running any other macro."""
     try:
-        problem = await _check_port(port, None)
-        if problem:
-            raise ToolError(f"Error: {problem}")
-        res = await session.run_batch(port, await asyncio.to_thread(session.write_macro, session.INFO_MACRO), timeout_s)
+        await _check_port(port)
+        res = await jobs.run_macro(port, session.INFO_MACRO, timeout_s, builtin=True)
         trimmed = session.trim_output(res["output"], 4000)
         info = session.parse_info(trimmed["tagged_lines"])
         if info.get("done") != "ok":
@@ -338,33 +337,38 @@ async def starccm_run_macro(
     port: Annotated[int, Field(description="Server port from starccm_session_list", ge=1024, le=65535)],
     source: Annotated[str | None, Field(description="Full Java source of the macro: a public class extending "
                                                     "StarMacro, with execute()")] = None,
-    macro_path: Annotated[str | None, Field(description="Path of an existing .java macro (instead of source)")] = None,
-    expected_sim: Annotated[str | None, Field(description="Refuse to run unless this simulation name is the one open on "
-                                                          "the port (checked against the GUI window title)")] = None,
+    macro_path: Annotated[str | None, Field(description="Path of an existing .java macro (instead of "
+                                                        "source)")] = None,
+    expected_sim: Annotated[str | None, Field(description="Run only if this is the name of the simulation open on the "
+                                                          "port (checked on the server, just before the macro)")] = None,
     allow_risky: Annotated[bool, Field(description="Allow operations that save, delete, close, run the solver or touch "
                                                    "3D-CAD. Only after the user agreed to that specific action.")] = False,
-    timeout_s: Annotated[int, Field(ge=10, le=7200)] = 600,
+    background: Annotated[bool, Field(description="Return a job id at once and follow it with starccm_job_status. For "
+                                                  "long work: the job survives a cut call or a restart")] = False,
+    timeout_s: Annotated[int, Field(description="Ignored with background=True", ge=10, le=7200)] = 600,
     max_chars: Annotated[int, Field(description="Characters of output to return from the end", ge=500, le=100000)] = 12000,
 ) -> str:
     """Runs a Java macro on the STAR-CCM+ server at localhost:<port> through a batch client. The server, its
-    GUI and the open simulation stay running; on timeout only the batch client is killed.
+    GUI and the open simulation stay running, and the client does not auto-save; on timeout only the batch
+    client is killed, so a solver it started may go on.
 
     Before running, the source is checked against patterns. Refused: Java reflection, class loading,
     System.exit/getenv, Runtime and processes, network and script engines (a reflective read-only macro
     once crashed a parallel server when it reached unloaded 3D-CAD sketches). Refused unless
     allow_risky=True: 3D-CAD access, saveState, deleting or clearing objects and data, closing the
-    simulation, running the solver, meshing, and writing files. These checks catch mistakes; they are not a
+    simulation or loading another one, running the solver, meshing, and writing files. These checks catch mistakes; they are not a
     sandbox, and a macro that runs has the user's full rights.
 
     Good practice: call starccm_session_info first; verify every class and method with starccm_api_lookup;
     write simple macros like the ones STAR-CCM+ records; print results with sim.println(...), and prefix
-    lines with 'MCP|' to get them back in `tagged_lines`.
+    lines with 'MCP|' to get them back in `tagged_lines`. Use absolute paths inside the macro: a relative
+    java.io.File starts at the job's folder.
     """
     try:
         if bool(source) == bool(macro_path):
             raise ToolError("Error: give exactly one of `source` or `macro_path`.")
         if macro_path:
-            mp = Path(macro_path)
+            mp = Path(macro_path).absolute()
             if mp.suffix != ".java" or not mp.is_file():
                 raise ToolError(f"Error: {macro_path} is not an existing .java file.")
             src = mp.read_text(encoding="utf-8", errors="replace")
@@ -375,13 +379,142 @@ async def starccm_run_macro(
         problems = await asyncio.to_thread(session.check_macro, src, allow_risky)
         if problems:
             raise ToolError(_json({"refused": True, "problems": problems}))
-        problem = await _check_port(port, expected_sim)
+        await _check_port(port)
+        macro = mp if macro_path else src
+        if background:
+            job_id = await asyncio.to_thread(jobs.start_macro, port, macro, expected_sim)
+            return _json({"job_id": job_id, "state": "running", "next": "starccm_job_status"})
+        res = await jobs.run_macro(port, macro, timeout_s, expected_sim)
+        problem = res.pop("guard_problem")
+        out = _json({**res, **session.trim_output(res["output"], max_chars)})
         if problem:
-            raise ToolError(f"Error: {problem}")
-        target = Path(macro_path) if macro_path else await asyncio.to_thread(session.write_macro, src)
-        res = await session.run_batch(port, target, timeout_s)
-        return _json({"exit_code": res["exit_code"], "timed_out": res["timed_out"], "macro": str(target),
-                      **session.trim_output(res["output"], max_chars)})
+            raise ToolError(f"Error: {problem}\n{out}")
+        return out
+    except Exception as e:
+        raise ToolError(_error(e)) from e
+
+
+# structured_output=False: a picture cannot go into the JSON result.
+@mcp.tool(name="starccm_image", annotations=_ro("Render a scene or a plot"), structured_output=False)
+async def starccm_image(
+    port: Annotated[int, Field(description="Server port from starccm_session_list", ge=1024, le=65535)],
+    name: Annotated[str, Field(description="Scene or plot name, exactly as in starccm_session_info", min_length=1)],
+    width: Annotated[int, Field(ge=200, le=4000)] = 1600,
+    height: Annotated[int, Field(ge=200, le=4000)] = 900,
+    timeout_s: Annotated[int, Field(ge=30, le=1800)] = 300,
+) -> list[Any]:
+    """Renders a scene or a plot to PNG and returns the picture and its path. It needs no GUI and no screen, so
+    it also works with the computer locked. The view is the one stored in the scene. STAR-CCM+ refuses to
+    render on a read-only server."""
+    try:
+        await _check_port(port)
+        png = await asyncio.to_thread(jobs.new_folder) / "image.png"
+        res = await jobs.run_macro(port, session.image_macro(name, png, width, height), timeout_s, builtin=True)
+        if not png.is_file():
+            trimmed = session.trim_output(res["output"], 2000)
+            if "error|readonly" in trimmed["tagged_lines"]:
+                raise ToolError("Error: this server is read-only and STAR-CCM+ does not render there. Open the .sim with "
+                                "a licence, if the user agrees.")
+            raise ToolError(_json({"error": f"no image of '{name}'", "available": trimmed["tagged_lines"],
+                                   "errors": trimmed["errors"], "output_tail": trimmed["output"]}))
+        return [_json({"path": str(png)}), Image(path=png)]
+    except Exception as e:
+        raise ToolError(_error(e)) from e
+
+
+# ---- servers without a GUI, and background jobs -------------------------------------------------------
+@mcp.tool(name="starccm_server_start", annotations=ToolAnnotations(
+    title="Open a .sim without a GUI", read_only_hint=False, destructive_hint=False, idempotent_hint=False,
+    open_world_hint=True))
+async def starccm_server_start(
+    path: SimPath,
+    licence: Annotated[Literal["readonly", "power", "default"], Field(
+        description="readonly: look at the simulation without using a licence; no reports, images or changes. power: "
+                    "Power Session (Power on Demand reads the key from LM_PROJECT). default: the normal licence. The "
+                    "last two use licence time: only after the user agreed")] = "readonly",
+    processes: Annotated[int, Field(description="Parallel processes (-np)", ge=1, le=256)] = 1,
+    wait_s: Annotated[int, Field(description="Seconds to wait until it is ready", ge=0, le=1500)] = 300,
+) -> str:
+    """Opens a .sim on a new STAR-CCM+ server with no window and returns its port for starccm_session_info,
+    starccm_run_macro and starccm_image. It replaces File > Load in the GUI, and the user can still connect a
+    window to it with File > Connect to Server.
+
+    The file is opened as it is: to keep the user's .sim untouched, open a copy, or save to a new path. The
+    server keeps its licence until starccm_server_stop, so stop it when the work is done. `state` is ready,
+    loading (follow it with starccm_job_status: the port is final once `ready` appears) or failed (see `hint` and
+    `log_tail`). STAR-CCM+ 2502 makes it listen on every network interface of the computer."""
+    try:
+        sim = Path(path)
+        if sim.suffix.lower() != ".sim" or not sim.is_absolute() or not sim.is_file():
+            raise ToolError(f"Error: {path} is not the absolute path of an existing .sim file.")
+        res = await jobs.start_server(sim, licence, processes, wait_s)
+        if res["state"] == "failed":
+            raise ToolError(_json(res))
+        return _json(res)
+    except Exception as e:
+        raise ToolError(_error(e)) from e
+
+
+@mcp.tool(name="starccm_server_stop", annotations=ToolAnnotations(
+    title="Close a server opened by this MCP", read_only_hint=False, destructive_hint=True, idempotent_hint=False,
+    open_world_hint=False))
+async def starccm_server_stop(
+    port: Annotated[int, Field(description="Port returned by starccm_server_start", ge=1024, le=65535)],
+    discard_changes: Annotated[bool, Field(description="Close even if the last macro did not save or a window is connected, "
+                                                       "and kill it if it does not answer. Only when there is nothing to "
+                                                       "keep or the user agreed")] = False,
+) -> str:
+    """Closes a server opened with starccm_server_start and frees its licence. It never touches the ones the
+    user opened. It refuses if the output of the last macro did not end with a save or a window on this computer
+    is connected, unless discard_changes=True. It cannot see changes made after that save without printing
+    anything, or from a window that has already disconnected: ask the user if they connected one."""
+    try:
+        if not discard_changes and os.name == "nt":
+            sessions = await asyncio.to_thread(session.list_sessions)
+            if any(s["clients"] for s in sessions if s["port"] == port):
+                raise ToolError(f"Error: a window or a macro is connected to port {port}. Nothing was closed.")
+        return _json(await jobs.stop_server(port, discard_changes))
+    except Exception as e:
+        raise ToolError(_error(e)) from e
+
+
+@mcp.tool(name="starccm_job_list", annotations=_ro("List background jobs"))
+async def starccm_job_list(limit: Annotated[int, Field(ge=1, le=200)] = 20) -> str:
+    """Macros and servers started by this MCP, newest first, with their state: running, finished, cancelled or
+    lost (it stopped reporting, for example after a restart of the computer)."""
+    try:
+        return _json((await asyncio.to_thread(jobs.listing))[:limit])
+    except Exception as e:
+        raise ToolError(_error(e)) from e
+
+
+@mcp.tool(name="starccm_job_status", annotations=_ro("Follow a background job"))
+async def starccm_job_status(
+    job_id: Annotated[str, Field(description="Id returned by the tool that started it")],
+    wait_s: Annotated[int, Field(description="Wait up to this long for the job to end", ge=0, le=1500)] = 0,
+    max_chars: Annotated[int, Field(description="Characters of output to return from the end", ge=0, le=100000)] = 4000,
+) -> str:
+    """State, exit code and output so far of a background job. `tagged_lines` are the lines the macro printed
+    with the 'MCP|' prefix. `hint` tells if the macro did not run because of expected_sim."""
+    try:
+        st = await jobs.wait(job_id, wait_s)
+        text = await asyncio.to_thread(jobs.log_text, job_id)
+        return _json({**st, **session.trim_output(text, max_chars), "hint": jobs.guard_problem(st, text) or jobs.licence_hint(text)})
+    except Exception as e:
+        raise ToolError(_error(e)) from e
+
+
+@mcp.tool(name="starccm_job_cancel", annotations=ToolAnnotations(
+    title="Cancel a background macro", read_only_hint=False, destructive_hint=True, idempotent_hint=True,
+    open_world_hint=False))
+async def starccm_job_cancel(job_id: Annotated[str, Field(description="Id of a macro job")]) -> str:
+    """Kills the batch client of a macro job. The server stays open and may finish what it was doing (for
+    example, iterating). Close servers with starccm_server_stop."""
+    try:
+        if jobs.status(job_id)["kind"] != "macro":
+            raise ToolError("Error: that job is a server; use starccm_server_stop.")
+        jobs.cancel(job_id)
+        return _json(await jobs.wait(job_id, 20))
     except Exception as e:
         raise ToolError(_error(e)) from e
 

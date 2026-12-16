@@ -12,7 +12,9 @@ such as Claude Code, Claude Desktop or any other MCP client:
   criteria, with licence keys masked;
 - **search the documentation of your own installation**, including the user guide and the Java API reference,
   so macros are written against methods that exist;
-- **run Java macros on a simulation you already have open**, through a batch client, with guard rails.
+- **run Java macros on a running simulation**, through a batch client, with guard rails;
+- **work without the screen**: open a `.sim` on a server with no window, run long macros in the background and
+  get scenes and plots as images, also with the computer locked.
 
 It was written by a student who needed to understand someone else's `.sim` at midnight without a licence
 seat free. If you have ever had to guess why a case diverged or what a teammate set on a boundary, this is
@@ -36,14 +38,18 @@ for you.
 | `starccm_api_lookup` | Classes, inheritance and exact method signatures from the local Java API reference | yes |
 | `starccm_session_list` | Running servers: port, clients and open simulation (Windows) | no |
 | `starccm_session_info` | Read-only snapshot of a running simulation | yes |
-| `starccm_run_macro` | Run a checked Java macro on a running simulation | yes |
+| `starccm_run_macro` | Run a checked Java macro on a running simulation, waiting for it or in the background | yes |
+| `starccm_image` | Render a scene or a plot to PNG | yes |
+| `starccm_server_start` / `starccm_server_stop` | Open a `.sim` on a server without a GUI, and close it | yes |
+| `starccm_job_list` / `starccm_job_status` / `starccm_job_cancel` | List and follow background macros and servers, and cancel a macro | yes |
 
 ¹ Option names, such as `Components` instead of `index 1`, are looked up in the local Java API reference when it is installed. An index the reference gives no value for stays as `index N`.
 
 ## Install
 
 You need Python 3.10 or newer. The `.sim` and log tools are plain Python and run anywhere. The session tools
-are Windows-only for now.
+(`starccm_session_*`, `starccm_run_macro`, `starccm_image`, `starccm_server_*` and `starccm_job_*`) are
+Windows-only for now.
 
 ```bash
 git clone https://github.com/RHerAle/starccm-mcp
@@ -71,12 +77,37 @@ Or to **Claude Desktop**, in `claude_desktop_config.json`:
 The installation is found under `C:\Program Files\Siemens\*\STAR-CCM+*`. If yours is somewhere else, set
 `STARCCM_HOME` to the folder that contains `star\` and `doc\`.
 
+## Working without the GUI
+
+`starccm_server_start` takes the place of File > Load. It has three licence modes:
+
+| `licence` | What it starts | What you can do |
+|---|---|---|
+| `readonly` (default) | `-readonly`: no licence is used, but the licence server has to be reachable | Read the setup of the simulation. STAR-CCM+ refuses to run reports, render images or change anything |
+| `power` | `-power`: a Power Session | Everything |
+| `default` | the normal licence | Everything |
+
+For **Power on Demand**, define the two environment variables that the user guide describes ("Controlling the
+Default Behavior of Power on Demand Licensing") and restart your MCP client: `CDLMD_LICENSE_FILE` with the
+licence server and `LM_PROJECT` with your key. STAR-CCM+ reads them by itself. No tool takes a key as an
+argument, and you should never paste one in a chat.
+
+Macros and servers started this way are *jobs*. Each one is a folder in `~/.starccm-mcp/jobs` (or
+`STARCCM_MCP_JOBS`) with its masked log and its result. It goes on if the MCP call is cut or the MCP server
+ends, unless the MCP client ends every process that it started. Nothing deletes those folders: remove them when
+you no longer need them. A relative `java.io.File` in a macro starts at that folder, so use absolute paths.
+
+With 2502 on Windows, a server started this way listens on every network interface of the computer, not only on
+`localhost`. If others can reach your computer, check that your firewall blocks ports 47827 and up.
+
 ## Safety
 
-- **`.sim` files are only opened for reading.**
+- **The `starccm_sim_*` tools only open `.sim` files for reading.** `starccm_server_start` opens the file in
+  STAR-CCM+ itself, and a macro with `saveState` can overwrite it: open a copy if you want to keep the original.
 - **Licence data is masked.** STAR-CCM+ puts the Power-on-Demand key and the licence server on the command
   line of every server process, and logs can repeat them. Log text and macro output are masked by
-  `masking.py` as a whole, before any filtering or truncation; process command lines are never returned.
+  `masking.py` as a whole, before any filtering or truncation; process command lines are never returned. The
+  `log.txt` of a job is masked line by line when it is written, and again as a whole when a tool returns it.
   The masking works by patterns, so treat it as a strong safeguard, not a guarantee.
 - **The log tools read any text file you point them at.** They are meant for STAR-CCM+ logs; the path is
   not restricted.
@@ -89,15 +120,26 @@ The installation is found under `C:\Program Files\Siemens\*\STAR-CCM+*`. If your
   - Refused: Java reflection, class loading, `System.exit` and `System.getenv`, `Runtime` and processes,
     network classes and script engines.
   - Refused unless `allow_risky=True`: 3D-CAD access, `saveState`, deleting or clearing objects and data,
-    closing the simulation, running the solver, meshing and writing files. The assistant should only set
+    closing the simulation or loading another one, running the solver, meshing and writing files. The assistant should only set
     it after you agree to that specific action.
   - Known limits: the patterns look at names, not types, so they can be evaded (for example by storing the
     simulation or a `Class` object in another variable first), file writes through STAR-CCM+'s own APIs are
     only partly recognised, and Java has more ways to reach the outside than any list can name.
-  - `expected_sim` refuses to run if the window on that port shows a different simulation.
+  - `expected_sim` is checked on the server by a first macro, which disconnects if another simulation is open, so
+    yours does not run. If that first macro does not compile, yours runs anyway. `starccm_run_macro` then returns an
+    error that says so; for a background macro, the `hint` of `starccm_job_status` does.
   - On a timeout, only the batch client is killed. The server and your GUI keep running.
-- **The MCP server itself** never starts a STAR-CCM+ server, never checks out a licence and makes no
-  network connections. What a macro does once it runs is up to the macro.
+- **Macros do not auto-save.** A batch client that ends normally asks the server to auto-save, which can leave a
+  `name@iteration.sim` next to your file, and closes the server if nobody else is connected. Every macro here
+  runs with `-noexit` and a last macro that disconnects, which avoids both.
+- **Licences.** `starccm_server_start` with `licence` set to `power` or `default` uses a licence, and keeps it until
+  `starccm_server_stop`. `starccm_session_info`, `starccm_run_macro` and `starccm_image` start a batch client that
+  connects to a server already running.
+- **Only its own servers are closed.** `starccm_server_stop` never touches the ones you opened. It refuses if the
+  output of the last macro did not end with a save or a window on the same computer is connected, unless
+  `discard_changes=True`. STAR-CCM+ 2502 marks a simulation as modified as soon as a client connects, so it cannot
+  tell about changes made after that save without printing anything, or from a window that has already disconnected.
+- The MCP server makes no network connections of its own. What a macro does once it runs is up to the macro.
 
 ## How the `.sim` reader works
 
@@ -135,8 +177,12 @@ Only the object state is parsed, never the mesh or the solution arrays. On the a
   with 2021.1.1, 2210 and 2510. Other versions are untested; reports are welcome.
 - Solution fields stored in the `.sim`, such as density on a boundary, are not exposed yet.
 - An expression's stored value is the last one STAR-CCM+ evaluated; the definition is always current.
-- The session list reads the open simulation from the GUI window title. Without a GUI, use
-  `starccm_session_info`.
+- The session list reads the open simulation from the GUI window title, and a window with several simulations
+  shows only one. Use `starccm_session_info` to be sure.
+- Cancelling a macro, or a timeout, does not stop a solver that the macro started.
+- Remeshing from a macro after a 3D-CAD parameter change killed a 2502 server opened from the GUI twice (the first
+  macro remesh after loading). On servers opened with `starccm_server_start`, the same two files remeshed without
+  problems, with 6 processes. The cause of the crash is not known.
 
 ## Development
 

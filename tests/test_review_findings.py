@@ -26,6 +26,13 @@ def test_mask_key_forms(text):
     assert KEY not in mask(text)
 
 
+def test_mask_keeps_paths_with_forward_slashes():
+    path = "Saving: C:/Users/ana/AppData/Local/Temp/s/123456789012/cases/wing.sim... complete"
+    assert mask(path) == path
+    assert KEY not in mask(f"LM_PROJECT:/{KEY}") and KEY not in mask(f"key:{KEY}")
+    assert KEY[:15] not in mask(f"LM_PROJECT = {KEY[:15]}")
+
+
 def test_mask_licence_server_forms():
     assert "lic.example.org" not in mask("License server: lic.example.org")
     assert "lic.example.org" not in mask("-licpath 1999@lic.example.org")
