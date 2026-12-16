@@ -2,11 +2,10 @@
 # © 2026 RHerAle
 # SPDX-License-Identifier: GPL-3.0-only
 # Additional terms under section 7 of the GPL apply: see NOTICE.
-"""Finds running STAR-CCM+ servers and runs Java macros on them through a batch client.
+"""Finds running STAR-CCM+ servers, checks macros before they run and holds the built-in ones.
 
 A batch client started with `starccm+ -host localhost:<port> -batch Macro.java` connects to a server that is
-already running, runs the macro and exits; the server and its GUI keep running. On the machine where this was
-written the client did not ask for a licence (the server already holds one).
+already running, runs the macro and exits (see jobs.py).
 
 Why the checks below exist: a read-only macro that called getters by reflection reached 3D-CAD sketch
 objects on a parallel server whose CAD model was not loaded, and the server died with
@@ -18,17 +17,11 @@ the full rights of the user and of the STAR-CCM+ server. Never run macros from s
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import re
 import subprocess
-import tempfile
-import uuid
 from pathlib import Path
-
-from . import paths
-from .masking import mask
 
 PORT_RANGE = range(47827, 48000)
 
@@ -61,6 +54,7 @@ RISKY = [
     (rf"\b(sim\w*|simulation\w*|getActiveSimulation ?\( ?\)|getSimulation ?\( ?\)){_D}(close|kill)\w* ?\(",
      "closes the simulation"),
     (r"\bsaveState\b", "writes a .sim file (it can overwrite the user's file)"),
+    (r"\bloadState(ReadOnly)?\b", "replaces the open simulation"),
     (rf"{_D}clear[A-Z]\w* ?\(|:: ?clear[A-Z]\w*|\bSolution{_D}Clear\b|\binitializeSolution\b",
      "clears or reinitialises solution or mesh data"),
     (rf"{_D}(remove|delete)\w* ?\(|:: ?(remove|delete)\w*",
@@ -146,45 +140,8 @@ def list_sessions() -> list[dict]:
     return data
 
 
-def _decode(b: bytes) -> str:
-    for enc in ("utf-8", "cp1252"):
-        try:
-            return b.decode(enc)
-        except UnicodeDecodeError:
-            pass
-    return b.decode("latin-1")
-
-
-async def run_batch(port: int, macro: Path, timeout_s: int) -> dict:
-    """Runs one macro file on the server at localhost:<port>; kills only the batch client on timeout."""
-    exe = paths.batch_launcher()
-    if os.name == "nt":
-        # Python wraps this in cmd /c "...", so the inner quotes survive.
-        proc = await asyncio.create_subprocess_shell(f'"{exe}" -host localhost:{int(port)} -batch "{macro}"',
-                                                     stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                                                     stderr=asyncio.subprocess.STDOUT)
-    else:
-        proc = await asyncio.create_subprocess_exec(str(exe), "-host", f"localhost:{int(port)}", "-batch", str(macro),
-                                                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                                                    stderr=asyncio.subprocess.STDOUT)
-    timed_out = False
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
-    except asyncio.TimeoutError:
-        timed_out = True
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
-        else:
-            proc.kill()
-        out, _ = await proc.communicate()
-    text = mask(_decode(out or b""))
-    return {"exit_code": proc.returncode, "timed_out": timed_out, "output": text}
-
-
-def write_macro(source: str) -> Path:
-    d = Path(tempfile.gettempdir()) / "starccm-mcp" / uuid.uuid4().hex[:12]
-    d.mkdir(parents=True, exist_ok=True)
-    f = d / f"{class_name(source)}.java"
+def write_macro(source: str, folder: Path) -> Path:
+    f = folder / f"{class_name(source)}.java"
     f.write_text(source, encoding="utf-8")
     return f
 
@@ -193,8 +150,82 @@ def trim_output(text: str, max_chars: int) -> dict:
     lines = text.splitlines()
     errors = [s for s in lines if re.search(r"(?i)\b(error|exception)\b", s) and "INFO" not in s][:30]
     mcp_lines = [s[4:] for s in lines if s.startswith("MCP|")]
-    body = text if len(text) <= max_chars else "...[truncated]...\n" + text[-max_chars:]
+    body = text if len(text) <= max_chars else "...[truncated]...\n" + text[len(text) - max_chars:]
     return {"errors": errors, "tagged_lines": mcp_lines, "output": body}
+
+
+def java_string(text: str) -> str:
+    """A Java string literal, in ASCII."""
+    return json.dumps(text)
+
+
+# Last in every -batch list: without it the client asks the server to auto-save when it ends.
+DETACH_MACRO = """
+import star.base.neo.ServerConnection;
+import star.common.*;
+
+public class StarccmMcpDetach extends StarMacro {
+  public void execute() { getActiveSimulation().close(ServerConnection.CloseOption.Disconnect); }
+}
+"""
+
+
+def guard_macro(expected: str) -> str:
+    """Disconnects when another simulation is open, so that the macros after it do not run (see jobs.py)."""
+    return """
+import star.base.neo.ServerConnection;
+import star.common.*;
+
+public class StarccmMcpGuard extends StarMacro {
+  public void execute() {
+    Simulation sim = getActiveSimulation();
+    if (sim.getPresentationName().equals(EXPECTED)) { sim.println("MCP|guard|ok"); return; }
+    sim.println("MCP|guard|other|" + sim.getPresentationName());
+    sim.close(ServerConnection.CloseOption.Disconnect);
+  }
+}
+""".replace("EXPECTED", java_string(expected))
+
+
+STOP_MACRO = """
+import star.base.neo.ServerConnection;
+import star.common.*;
+
+public class StarccmMcpStop extends StarMacro {
+  public void execute() {
+    getActiveSimulation().close(ServerConnection.CloseOption.ForceClose);
+  }
+}
+"""
+
+
+def image_macro(name: str, png: Path, width: int, height: int) -> str:
+    """Renders a scene, or a plot when no scene has that name."""
+    values = {"NAME": java_string(name), "PNG": java_string(str(png)), "WIDTH": str(width), "HEIGHT": str(height)}
+    return re.sub(r"\b(NAME|PNG|WIDTH|HEIGHT)\b", lambda m: values[m.group(1)], """
+import java.io.File;
+import star.common.*;
+import star.vis.*;
+
+public class StarccmMcpImage extends StarMacro {
+  public void execute() {
+    Simulation sim = getActiveSimulation();
+    if (sim.isReadOnly()) { sim.println("MCP|error|readonly"); return; }
+    for (Scene s : sim.getSceneManager().getScenes()) {
+      if (!s.getPresentationName().equals(NAME)) continue;
+      s.printAndWait(new File(PNG), 1, WIDTH, HEIGHT);
+      return;
+    }
+    for (StarPlot p : sim.getPlotManager().getObjects()) {
+      if (!p.getPresentationName().equals(NAME)) continue;
+      p.encode(PNG, "png", WIDTH, HEIGHT);
+      return;
+    }
+    for (Scene s : sim.getSceneManager().getScenes()) sim.println("MCP|scene|" + s.getPresentationName());
+    for (StarPlot p : sim.getPlotManager().getObjects()) sim.println("MCP|plot|" + p.getPresentationName());
+  }
+}
+""")
 
 
 INFO_MACRO = r"""
@@ -232,6 +263,8 @@ public class StarccmMcpInfo extends StarMacro {
     for (Object o : sim.getReportManager().getObjects()) p("report", ((Report) o).getPresentationName());
     for (Monitor mo : sim.getMonitorManager().getMonitors()) p("monitor", mo.getPresentationName());
     for (Scene s : sim.getSceneManager().getScenes()) p("scene", s.getPresentationName());
+    for (StarPlot s : sim.getPlotManager().getObjects()) p("plot", s.getPresentationName());
+    p("read_only", String.valueOf(sim.isReadOnly()));
     p("done", "ok");
   }
 }
@@ -240,11 +273,11 @@ public class StarccmMcpInfo extends StarMacro {
 
 def parse_info(tagged: list[str]) -> dict:
     info: dict = {"regions": [], "boundaries": [], "continua": [], "parameters": [], "reports": [], "monitors": [],
-                  "scenes": []}
+                  "scenes": [], "plots": []}
     for line in tagged:
         key, _, val = line.partition("|")
         parts = val.split("|")
-        if key in ("simulation", "session_path", "workers", "iteration", "done"):
+        if key in ("simulation", "session_path", "workers", "iteration", "read_only", "done"):
             info[key] = val
         elif key == "region":
             info["regions"].append(val)
@@ -254,6 +287,6 @@ def parse_info(tagged: list[str]) -> dict:
             info["continua"].append({"name": parts[0], "models": [m for m in parts[1].split(";") if m] if len(parts) > 1 else []})
         elif key == "parameter" and len(parts) == 4:
             info["parameters"].append({"name": parts[0], "definition": parts[1], "value": parts[2], "units": parts[3]})
-        elif key in ("report", "monitor", "scene"):
+        elif key in ("report", "monitor", "scene", "plot"):
             info[key + "s"].append(val)
     return info

@@ -17,7 +17,7 @@ _RULES = [
     (re.compile(r"(?i)(-{1,2}D?(?:podkey|pod_key|licpath|licserver|lic)\b)(\s*[=:]\s*|\s+)(\"[^\"]*\"|\S+)"),
      r"\1\2<masked>"),
     # podkey: KEY, POD_KEY=KEY, "podkey": "KEY", CDLMD_LICENSE_FILE=..., License server: host
-    (re.compile(r"(?i)(\b\w*(?:pod_?key|licen[sc]e[\w ]{0,20}?|lic_?path|lic_?server)\"?\s*[=:]\s*)(\"[^\"]*\"|\S+)"),
+    (re.compile(r"(?i)(\b\w*(?:pod_?key|lm_project|licen[sc]e[\w ]{0,20}?|lic_?path|lic_?server)\"?\s*[=:]\s*)(\"[^\"]*\"|\S+)"),
      r"\1<masked>"),
     # port@host licence addresses
     (re.compile(r"\b\d{2,5}@[A-Za-z0-9][\w.\-]*"), "<masked>"),
@@ -31,6 +31,8 @@ _TOKEN = re.compile(r"(?<![\w\\/.\-])[A-Za-z0-9+/]{20,}={0,2}(?![\w\-])")
 
 def _token(m: re.Match) -> str:
     s = m.group(0)
+    if s[0] == "/" and re.search(r"\b[A-Za-z]:$", m.string[:m.start()][-3:]):  # C:/folder/...
+        return s
     return "<masked-token>" if any(c.isdigit() for c in s) and any(c.isalpha() for c in s) else s
 
 
