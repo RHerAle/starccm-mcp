@@ -57,22 +57,37 @@ def _manual() -> list[dict]:
 
 
 def search_manual(query: str, limit: int = 10, regex: bool = False, context: int = 220) -> dict:
-    """All words must appear (case-insensitive); pages with words in the title rank first."""
+    """Pages with every word (case-insensitive), or, when there are none, the ones with the most words. Pages with words
+    in the title rank first."""
     if not query.strip():
         raise ValueError("empty query")
     pages = _manual()
     if regex:
+        words = [query]
         pats = [re.compile(query, re.I)]
     else:
-        pats = [re.compile(re.escape(w), re.I) for w in query.split()]
+        words = list(dict.fromkeys(query.split()))
+        pats = [re.compile(re.escape(w), re.I) for w in words]
     hits = []
+    most = 1
     for p in pages:
-        if not all(pat.search(p["text"]) or pat.search(p["title"]) for pat in pats):
+        found = []
+        for left, pat in zip(range(len(pats) - 1, -1, -1), pats):
+            if pat.search(p["text"]) or pat.search(p["title"]):
+                found.append(pat)
+            elif len(found) + left < most:
+                break  # it cannot reach the pages already found
+        if len(found) < most:
             continue
-        score = sum(50 * bool(pat.search(p["title"])) + min(20, len(pat.findall(p["text"][:20000]))) for pat in pats)
-        m = pats[0].search(p["text"])
+        if len(found) > most:
+            most, hits = len(found), []
+        score = sum(50 * bool(pat.search(p["title"])) + min(20, len(pat.findall(p["text"][:20000]))) for pat in found)
+        m = found[0].search(p["text"])
         snippet = p["text"][max(0, m.start() - context): m.end() + context] if m else p["text"][: 2 * context]
-        hits.append((score, {"id": p["id"], "title": p["title"], "snippet": re.sub(r"\s+", " ", snippet)}))
+        hit = {"id": p["id"], "title": p["title"], "snippet": re.sub(r"\s+", " ", snippet)}
+        if len(found) < len(pats):
+            hit["missing"] = [w for w, pat in zip(words, pats) if pat not in found]
+        hits.append((score, hit))
     hits.sort(key=lambda h: -h[0])
     return {"total": len(hits), "results": [h for _, h in hits[:limit]]}
 
