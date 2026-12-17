@@ -210,7 +210,7 @@ Only the object state is parsed, never the mesh or the solution arrays. On the a
 - `starccm_session_reports` was checked with a licence on one converged simulation: its 42 reports, 19 of them without a
   monitor, equal the ones that a macro had recorded when it was solved. On a read-only server, the last values of 23
   monitored reports were also equal. While the solver was iterating, STAR-CCM+ refused the request because the server was
-  busy, and the tool returned that error: ask again when it stops.
+  busy. The tool then says to wait until it stops.
 - Solution fields stored in the `.sim`, such as density on a boundary, are not exposed yet.
 - An expression's stored value is the last one STAR-CCM+ evaluated; the definition is always current.
 - The session list reads the open simulation from the GUI window title, and a window with several simulations

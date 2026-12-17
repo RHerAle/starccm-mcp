@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -351,6 +352,14 @@ async def _check_port(port: int) -> None:
         raise ToolError(f"Error: No STAR-CCM+ server on port {port}. Running: {[s['port'] for s in sessions]}")
 
 
+def _check_busy(output: str) -> None:
+    """STAR-CCM+ refuses any macro while it runs a command, such as StepSimulation."""
+    m = re.search(r"The Server is currently busy executing (\w+)", output)
+    if m:
+        raise ToolError("Error: the solver is iterating: wait until it stops and ask again." if m[1] == "StepSimulation" else
+                        f"Error: the server is busy ({m[1]}): wait until it ends and ask again.")
+
+
 @mcp.tool(name="starccm_session_info", annotations=_ro("Inspect a running simulation"))
 async def starccm_session_info(
     port: Annotated[int, Field(description="Server port from starccm_session_list", ge=1024, le=65535)],
@@ -366,6 +375,7 @@ async def starccm_session_info(
         trimmed = session.trim_output(res["output"], 4000)
         info = session.parse_info(trimmed["tagged_lines"])
         if info.get("done") != "ok":
+            _check_busy(res["output"])
             raise ToolError(_json({"error": "the info macro did not finish", "timed_out": res["timed_out"],
                                    "errors": trimmed["errors"], "output_tail": trimmed["output"]}))
         return _json(info)
@@ -393,6 +403,7 @@ async def starccm_session_reports(
         trimmed = session.trim_output(res["output"], 4000)
         out = session.parse_reports(trimmed["tagged_lines"])
         if out.pop("done", None) != "ok":
+            _check_busy(res["output"])
             raise ToolError(_json({"error": "the reports macro did not finish", "timed_out": res["timed_out"], **out,
                                    "errors": trimmed["errors"], "output_tail": trimmed["output"]}))
         others, found = out.pop("others"), out.pop("wanted")
@@ -486,6 +497,7 @@ async def starccm_image(
         png = d / "image.png"
         res = await jobs.run_macro(port, session.image_macro(name, png, width, height), timeout_s, builtin=True, d=d)
         if not png.is_file():
+            _check_busy(res["output"])
             trimmed = session.trim_output(res["output"], 2000)
             if "error|readonly" in trimmed["tagged_lines"]:
                 raise ToolError("Error: this server is read-only and STAR-CCM+ does not render there. Open the .sim with "
