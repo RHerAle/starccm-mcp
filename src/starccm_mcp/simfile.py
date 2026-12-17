@@ -51,10 +51,10 @@ _NOISE = {"Parent", "NameManager", "Manager", "ClientServerObjectGroupManager", 
 _WRAPPER_SUFFIXES = ("Quantity", "Value", "Method", "Profile")
 
 
-# Fields whose L integers are not references: in 55 files (2020.2.1 to 2510), some of their values were larger than the
-# number of records, and the others fell on unrelated objects.
+# Fields whose L integers are not references: in 122 files (2020.2.1 to 2510) their values were 0, larger than the number
+# of records or on unrelated objects.
 _NOT_REFS = re.compile(
-    r"dataKey|dataSize|SerialSize|mapHdKey|(list|count)(Key|Size)|\w*(Time(Stamp|Card))|Next(Co|Cso)Id|"
+    r"dataKey|dataSize|SerialSize|mapHdKey|(list|count)(Key|Size)|\w*(Time(Stamp|Card))|Next(Co|Cso)?Id|ObjectId|(EBSPWire)?BodyString|"
     r"(Cell|Vertex|Edge|Face|InteriorFace|OriginalFace)Count|(Model|Import)Partition\w*|ModelStringLength|"
     r"(Face|Vertex|SpecialEdge)(Ids|Types|Vertices|Coords|Cad\w+?)(Length)?|Part(Surface|Curve)Patches")
 

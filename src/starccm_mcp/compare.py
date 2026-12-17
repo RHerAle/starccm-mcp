@@ -31,7 +31,8 @@ _RUN_STATE = re.compile(
     r"Sampled\w+|\w*SatisfiedIteration|IsSatisfied|CurrentValue|CurrentIteration\w*|CurrentTimeLevel|DisplayText|"
     r"\w*(Cpu|Elapsed)Time|TotalNumberOfCycles|CFLHistory|NCyclesHistory|MaxProbedSamples|Log|\w*TimeStamp|\w*TimeCard|"
     r"LastExecutionStats|FeaturePkCheckMarkId|FeatureExecutionVersion|TransferTime|Evaluated\w+|EventIterations|"
-    r"FirstEvaluation|ErrorDescription|\w*(Face|Cell|Vertex|Edge|Triangle)Count|Iteration|NumberOfRestoredPartitions|"
+    r"FirstEvaluation|ErrorDescription|(Interior|Original)?FaceCount|(Cell|Vertex|(Special)?Edge|Triangle)Count|Iteration|"
+    r"NumberOfRestoredPartitions|"
     r"AutoSaveSuffixCache|ValidationStatus|InitialValueValid|XAxisData|YAxisData|Multi\w+Data")
 _INTERNAL = re.compile(
     r"Index|Seniority|Priority|HolderID|Next\w*(Index|Id)|Cur\w*IndexCount|CurrentId|Ids|\w*HandleIds|CadId|ParasolidId|"
@@ -53,9 +54,9 @@ _FIRST = ("GlobalParameterManager", "ContinuumManager", "RegionManager", "Interf
           "SolverStoppingCriterionManager", "FieldFunctionManager", "ReportManager")
 
 
-def _hidden(section: str, cls: str, field: str | None, depth: int) -> str | None:
-    """Why a difference is not setup, or None."""
-    f = field or ""
+def _hidden(tree: _Tree, path: tuple, f: str = "") -> str | None:
+    """Why a difference in the field f of an object, or in the whole object, is not setup. None if it is."""
+    section, cls = path[0], tree.sim.cls(tree.objects[path])
     if section in _DISPLAY_SECTIONS or f in _DISPLAY:
         return "scenes, plots and views"
     if section in _MESH_SECTIONS or cls in _MESH_CLASSES:
@@ -63,7 +64,7 @@ def _hidden(section: str, cls: str, field: str | None, depth: int) -> str | None
     if section == "StarLog" or cls == "SimulationIterator" or _RUN_STATE.fullmatch(f) or (
             f == "NormalizationFactor" and cls == "MonitorNormalizationAutoType"):
         return "results and run state"
-    if section == "FieldFunctionManager" and cls != "UserFieldFunction" and depth > 1:
+    if section == "FieldFunctionManager" and len(path) > 1 and tree.sim.cls(tree.objects[path[:2]]) != "UserFieldFunction":
         return "field functions that STAR-CCM+ creates"
     if section in _INTERNAL_SECTIONS or cls in _INTERNAL_CLASSES or _INTERNAL.fullmatch(f) or (
             cls.endswith("Solver") and f in _SOLVER_LISTS):
@@ -78,8 +79,8 @@ def _is_quantity(d: dict) -> bool:
 class _Tree:
     """Objects of a file by path."""
 
-    def __init__(self, sim: SimFile):
-        self.sim = sim
+    def __init__(self, sim: SimFile, show_all: bool = False):
+        self.sim, self.show_all = sim, show_all
         self.paths: dict[int, tuple] = {}
         self.objects: dict[tuple, int] = {}
         children: dict[int, list[int]] = {}
@@ -124,7 +125,7 @@ class _Tree:
         if depth == 0 or v == owner:
             return None
         return {k: self._value(k, x, owner, depth - 1) for k, x in self.sim.rec(v).items()
-                if k not in _LINKS and not _RUN_STATE.fullmatch(k) and not _INTERNAL.fullmatch(k)}
+                if k not in _LINKS and (self.show_all or not _RUN_STATE.fullmatch(k) and not _INTERNAL.fullmatch(k))}
 
     def settings(self, r: int) -> dict[str, Any]:
         sim, d = self.sim, self.sim.rec(r)
@@ -168,7 +169,7 @@ def _reduce(a: Any, b: Any) -> tuple[Any, Any]:
         pairs = {k: _reduce(a.get(k), b.get(k)) for k in (*a, *(k for k in b if k not in a)) if not _same(a.get(k), b.get(k))}
         return {k: p[0] for k, p in pairs.items()}, {k: p[1] for k, p in pairs.items()}
     if isinstance(a, list) and isinstance(b, list) and all(isinstance(x, str) for x in (*a, *b)):
-        return [x for x in a if x not in b], [x for x in b if x not in a]
+        return list((Counter(a) - Counter(b)).elements()), list((Counter(b) - Counter(a)).elements())
     return a, b
 
 
@@ -188,7 +189,7 @@ def _file(sim: SimFile) -> dict:
 
 def compare(sim_a: SimFile, sim_b: SimFile, pattern: str | None = None, show_all: bool = False, limit: int = 60,
             offset: int = 0) -> dict:
-    a, b = _Tree(sim_a), _Tree(sim_b)
+    a, b = _Tree(sim_a, show_all), _Tree(sim_b, show_all)
     pat = re.compile(pattern, re.I) if pattern else None
     files = _file(sim_a), _file(sim_b)
     other_version = files[0]["saved_with"] != files[1]["saved_with"]
@@ -205,7 +206,8 @@ def compare(sim_a: SimFile, sim_b: SimFile, pattern: str | None = None, show_all
 
     for path, ra in a.objects.items():
         rb = b.objects.get(path)
-        if rb is None or _is_quantity(sim_a.rec(sim_a.rec(ra).get("Parent"))):
+        if (rb is None or sim_a.cls(ra) == "FunctionExpression"  # the definition is in its parent too
+                or _is_quantity(sim_a.rec(sim_a.rec(ra).get("Parent")))):
             continue
         x, y = a.settings(ra), b.settings(rb)
         cls, label = sim_a.cls(ra), a.label(path)
@@ -215,7 +217,7 @@ def compare(sim_a: SimFile, sim_b: SimFile, pattern: str | None = None, show_all
                 va, vb = {f: v for f, v in va.items() if f in vb}, {f: v for f, v in vb.items() if f in va}
             if _same(va, vb):
                 continue
-            why = _hidden(path[0], cls, k, len(path))
+            why = _hidden(a, path, k)
             if not why and k != "class" and x.get("class") != y.get("class"):
                 why = "fields of an object that is now of another class"
             if not why and other_version and not (k in x and k in y):
@@ -223,7 +225,8 @@ def compare(sim_a: SimFile, sim_b: SimFile, pattern: str | None = None, show_all
             ra_, rb_ = _reduce(va, vb)
             if not why and _empty(ra_) and _empty(rb_):
                 why, ra_, rb_ = "order of a list", va, vb
-            if k == "value" and va and vb and va.get("definition") and va.get("definition") == vb.get("definition"):
+            if (k == "value" and isinstance(va, dict) and isinstance(vb, dict) and va.get("definition")
+                    and (va["definition"], va["units"]) == (vb.get("definition"), vb.get("units"))):
                 add("recalculated", path, label, k, why, {"definition": va["definition"], "units": va["units"],
                                                           "a": va["value"], "b": vb["value"]})
             else:
@@ -238,7 +241,7 @@ def compare(sim_a: SimFile, sim_b: SimFile, pattern: str | None = None, show_all
             inside[top] = inside.get(top, -1) + 1
         for path, n in inside.items():
             r = t.objects[path]
-            add(key, path, t.label(path), "", _hidden(path[0], t.sim.cls(r), None, len(path)),
+            add(key, path, t.label(path), "", _hidden(t, path),
                 {"class": t.sim.cls(r), "record": r, "objects_inside": n})
 
     out: dict[str, Any] = {"a": files[0], "b": files[1], "total": {k: len(v) for k, v in rows.items()}}
@@ -247,6 +250,9 @@ def compare(sim_a: SimFile, sim_b: SimFile, pattern: str | None = None, show_all
         out[key] = [row for _, row in found[offset: offset + limit]]
     out["has_more"] = any(len(v) > offset + limit for v in rows.values())
     out["not_shown"] = dict(hidden.most_common())
+    unread = sum("_raw" in d for s in (sim_a, sim_b) for d in s.records if d)
+    if unread:
+        out["unreadable_records"] = unread
     if other_version:
         out["note"] = "Saved by different versions of STAR-CCM+: only_in_a and only_in_b also list objects that only one of them creates."
     return out

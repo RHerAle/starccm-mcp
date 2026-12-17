@@ -323,6 +323,7 @@ def test_image_reaches_the_client(home):
 REPORTS = """MCP|simulation|wing
 MCP|iteration|500
 MCP|read_only|{read_only}
+MCP|wanted|0
 MCP|report|CL
 MCP|class|ForceCoefficientReport
 MCP|units|
@@ -343,6 +344,14 @@ def test_reports_reach_the_client(home, read_only, value, expected):
     assert out["reports"] == [{"name": "CL", "value": expected, "class": "ForceCoefficientReport", "units": "",
                                "monitors": [{"name": "CL Monitor", "samples": 50, "last_iteration": 490, "last_value": 0.41}]}]
     assert out["not_found"] == {"names": ["Drag"], "other_reports": ["Tip | angle"]}
+
+
+def test_a_report_with_a_masked_name_is_found(home):
+    name = "LiftCoefficientAlpha04"
+    (home / "ccm" / "star" / "bin" / "reports.txt").write_text(
+        REPORTS.format(read_only="false", value="").replace("report|CL", f"report|{name}"))
+    out = json.loads(asyncio.run(server.starccm_session_reports(47827, [name])))
+    assert out["reports"][0]["name"] == "<masked-token>" and "not_found" not in out
 
 
 def test_reports_cut_short_are_an_error(home):

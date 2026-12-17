@@ -161,7 +161,7 @@ With 2502 on Windows, a server started this way listens on every network interfa
   runs with `-noexit` and a last macro that disconnects, which avoids both.
 - **Licences.** `starccm_server_start` with `licence` set to `power` or `default` uses a licence, and keeps it until
   `starccm_server_stop`. `starccm_session_info`, `starccm_session_reports`, `starccm_run_macro` and `starccm_image`
-  start a batch client that connects to a server already running. In the output of the 43 batch clients checked with 2502, the word
+  start a batch client that connects to a server already running. In the output of the 45 batch clients checked with 2502, the word
   "licence" or "license" does not appear.
 - **Only its own servers are closed.** `starccm_server_stop` never touches the ones you opened. Each job has a small
   process that watches it; if that one dies, the server is still recognised by its process id and start time, and
@@ -179,7 +179,8 @@ Siemens does not document the format. This is what was observed on files saved b
 - From byte N to the end of the file, each line is one object written as a Python-like dict, and object
   `r` sits on line `r + 2`.
 - Integers with an `L` suffix are Java longs: references to other objects, and also some counts and offsets
-  (`CellCount`, `dataKey`, `ObjectId`), which the reader tells apart by the name of the field. Integers without the suffix (`NumberSamples`, `MaxCycles`, `Selected`)
+  (`CellCount`, `dataKey`, `ObjectId`), which the reader tells apart by the name of the field: it has a list made from
+  122 files. Integers without the suffix (`NumberSamples`, `MaxCycles`, `Selected`)
   are plain values, even when they equal a record number, and the reader never follows them. Checked on files
   from 2021.1.1, 2210, 2502 and 2510.
 - The boundary type sits under `StageableConditionType.BoundaryType` in files from 2310, 2502 and 2510, and

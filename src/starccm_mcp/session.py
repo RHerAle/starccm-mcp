@@ -316,7 +316,11 @@ public class StarccmMcpReports extends StarMacro {
     for (Object o : sim.getReportManager().getObjects()) {
       Report r = (Report) o;
       boolean use = wanted.length == 0;
-      for (String w : wanted) use = use || w.equalsIgnoreCase(r.getPresentationName());
+      for (int i = 0; i < wanted.length; i++) {
+        if (!wanted[i].equalsIgnoreCase(r.getPresentationName())) continue;
+        use = true;
+        p("wanted", String.valueOf(i));  // by number, because the names in the output can be masked
+      }
       p(use ? "report" : "other", r.getPresentationName());
       if (!use) continue;
       p("class", r.getClass().getSimpleName());
@@ -353,7 +357,8 @@ def _float(text: str) -> float | str:
 
 def parse_reports(tagged: list[str]) -> dict:
     reports: list[dict] = []
-    out: dict = {"simulation": None, "iteration": None, "read_only": None, "reports": reports, "others": []}
+    out: dict = {"simulation": None, "iteration": None, "read_only": None, "reports": reports, "others": [],
+                 "wanted": []}
     for line in tagged:
         key, _, val = line.partition("|")
         if key in ("simulation", "read_only", "done"):
@@ -362,6 +367,8 @@ def parse_reports(tagged: list[str]) -> dict:
             out[key] = int(val)
         elif key == "other":
             out["others"].append(val)
+        elif key == "wanted":
+            out["wanted"].append(int(val))
         elif key == "report":
             report = {"name": val, "value": None, "monitors": []}
             reports.append(report)

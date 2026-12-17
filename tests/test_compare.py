@@ -99,7 +99,7 @@ def test_results_scenes_and_numbering_are_counted_not_shown(tmp_path):
     assert rows(out) == []
     assert out["not_shown"] == {"results and run state": 2, "numbering and internal data": 2, "scenes, plots and views": 1}
     everything = run(tmp_path, *changes, show_all=True)
-    assert everything["not_shown"] == {} and everything["total"]["changed"] == 5
+    assert everything["not_shown"] == {} and everything["total"]["changed"] == 6
 
 
 def test_an_object_without_parent_is_compared_where_it_is_used(tmp_path):
@@ -112,6 +112,41 @@ def test_only_the_items_of_a_list_that_differ(tmp_path):
     assert rows(out) == [("RegionManager > Air > inlet > Parts", "Keys", ["ContinuumManager > Physics 1"],
                           ["RegionManager > Air > wall"])]
     assert run(tmp_path, (22, "[8L, 16L]", "[16L, 8L]"))["not_shown"] == {"order of a list": 1}
+
+
+def test_an_item_repeated_in_a_list_is_not_its_order(tmp_path):
+    assert rows(run(tmp_path, (22, "[8L, 16L]", "[8L, 16L, 16L]"))) == [
+        ("RegionManager > Air > inlet > Parts", "Keys", [], ["ContinuumManager > Physics 1"])]
+
+
+def test_other_units_with_the_same_expression_are_a_change(tmp_path):
+    km = "{'ClassName': 'star.common.Units', 'PresentationName': 'km/h'}"
+    out = run(tmp_path, (14, "'Units': 5L", "'Units': 25L"), extra=[km])
+    assert out["recalculated"] == [] and [(r["a"]["units"], r["b"]["units"]) for r in out["changed"]] == [("m/s", "km/h")]
+
+
+@pytest.mark.parametrize("field, shown", [("AutomaticSurfaceRepairMinimumIsolatedSurfaceFaceCount", 1), ("FaceCount", 0),
+                                          ("value", 1)])
+def test_a_count_that_the_user_sets_is_not_a_result(tmp_path, field, shown):
+    out = compare.compare(sim(tmp_path, "c", (11, "'FaceCount': 40L", f"'{field}': 40")),
+                          sim(tmp_path, "d", (11, "'FaceCount': 40L", f"'{field}': 41")))
+    assert len(out["changed"]) == shown
+
+
+def test_field_functions_of_the_user_are_setup(tmp_path):
+    def functions(cls, selected):
+        return ["{'ClassName': 'star.common.FieldFunctionManager', 'Parent': 1L}",
+                f"{{'ClassName': 'star.common.{cls}', 'PresentationName': 'f', 'Parent': 25L, 'Definition': '{selected}'}}",
+                f"{{'ClassName': 'star.common.FieldFunctionTypeOption', 'Parent': 26L, 'Selected': {selected}}}",
+                f"{{'ClassName': 'star.common.FunctionExpression', 'Parent': 26L, 'Definition': '{selected}'}}"]
+    for cls, shown in (("UserFieldFunction", ["Definition", "Selected"]), ("PrimitiveFieldFunction", [])):
+        out = compare.compare(sim(tmp_path, "a", extra=functions(cls, 0)), sim(tmp_path, "b", extra=functions(cls, 1)))
+        assert [r["setting"] for r in out["changed"]] == shown
+        assert out["not_shown"] == ({} if shown else {"field functions that STAR-CCM+ creates": 2})
+
+
+def test_records_that_cannot_be_read_are_counted(tmp_path):
+    assert run(tmp_path, (21, "800", "oops"))["unreadable_records"] == 1
 
 
 def test_rounding_is_not_a_change(tmp_path):
