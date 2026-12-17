@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Additional terms under section 7 of the GPL apply: see NOTICE.
 import pytest
+from conftest import STATE, build_sim
 
 from starccm_mcp import simfile
 
@@ -91,6 +92,15 @@ def test_plain_ints_are_not_references(sim_path):
     gs = sim.settings(33, 1)
     assert (gs["MaxGSIterations"], gs["MaxGSLevels"]) == (21, 10)
     assert sim.settings(34, 1)["NCyclesHistory"] == [2, 2, 2]
+
+
+def test_l_integers_that_are_counts_or_references(tmp_path):
+    """StartIteration with L is a reference, unlike a count, even one that equals a record number."""
+    amg = next(i for i, s in enumerate(STATE) if "AMGLinearSolver" in s)
+    state = [*STATE]
+    state[amg] = state[amg].replace("'GroupSize': 2", "'StartIteration': 25L, 'FaceCount': 25L")
+    got = simfile.open_sim(str(build_sim(tmp_path / "c.sim", state))).settings(31, 1)
+    assert (got["StartIteration"], got["FaceCount"]) == ({"value": 1000.0, "units": ""}, 25)
 
 
 def test_overview_criterion_keeps_plain_ints(sim_path):

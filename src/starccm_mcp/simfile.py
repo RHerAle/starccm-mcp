@@ -51,14 +51,17 @@ _NOISE = {"Parent", "NameManager", "Manager", "ClientServerObjectGroupManager", 
 _WRAPPER_SUFFIXES = ("Quantity", "Value", "Method", "Profile")
 
 
-_PLAIN_INT_KEYS = {"dataKey", "size", "nElements", "PlotLimit", "SampledIteration", "SampledTimeLevel", "StartIteration",
-                   "CurrentIteration", "CurrentTimeLevel", "HeadingPrintFrequency", "MaxPrintOrder", "NumberOfSteps",
-                   "Verbosity", "TimeDataOffset", "SatisfiedIteration"}
+# Fields whose L integers are not references: in 55 files (2020.2.1 to 2510), some of their values were larger than the
+# number of records, and the others fell on unrelated objects.
+_NOT_REFS = re.compile(
+    r"dataKey|dataSize|SerialSize|mapHdKey|(list|count)(Key|Size)|\w*(Time(Stamp|Card))|Next(Co|Cso)Id|"
+    r"(Cell|Vertex|Edge|Face|InteriorFace|OriginalFace)Count|(Model|Import)Partition\w*|ModelStringLength|"
+    r"(Face|Vertex|SpecialEdge)(Ids|Types|Vertices|Coords|Cad\w+?)(Length)?|Part(Surface|Curve)Patches")
 
 
-def _plain_int(key: str) -> bool:
-    """Fields whose integers are counts or offsets, not references."""
-    return key in _PLAIN_INT_KEYS or key.endswith("Count")
+def not_a_ref(key: str) -> bool:
+    """Fields whose L integers are counts, keys or offsets in the file, not references."""
+    return _NOT_REFS.fullmatch(key) is not None
 
 
 def short(cls: Any) -> str:
@@ -188,7 +191,7 @@ class SimFile:
                     out[k] = [self._ref_summary(x, depth, seen) for x in refs[:50]]
                 elif len(str(v)) < 300:
                     out[k] = v
-            elif self.is_ref(v) and not _plain_int(k):
+            elif self.is_ref(v) and not not_a_ref(k):
                 out[k] = self._ref_summary(v, depth, seen)
             elif not isinstance(v, (dict, list)):
                 out[k] = v
