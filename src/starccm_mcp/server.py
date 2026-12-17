@@ -5,7 +5,7 @@
 """MCP server for Simcenter STAR-CCM+.
 
 Five groups of tools:
-- starccm_sim_*      read a .sim file directly (no STAR-CCM+, no licence, read-only)
+- starccm_sim_*      read a .sim file directly, or compare two (no STAR-CCM+, no licence, read-only)
 - starccm_log_*      read solver output logs
 - starccm_docs_* / starccm_api_lookup   search the user guide and Java API reference of the local install
 - starccm_session_* / starccm_run_macro / starccm_image  talk to a running STAR-CCM+ server
@@ -24,11 +24,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import docs, jobs, logs, paths, session, simfile
+from . import compare, docs, jobs, logs, paths, session, simfile
 
 mcp = MCPServer("starccm_mcp", instructions=(
-    "Tools for Simcenter STAR-CCM+. starccm_sim_* read .sim files without a licence; starccm_log_* read solver "
-    "logs; starccm_docs_* and starccm_api_lookup search the local documentation; starccm_session_*, "
+    "Tools for Simcenter STAR-CCM+. starccm_sim_* read .sim files without a licence, and starccm_sim_compare says "
+    "what changes between two; starccm_log_* read solver logs; starccm_docs_* and starccm_api_lookup search the local documentation; starccm_session_*, "
     "starccm_run_macro and starccm_image act on a running simulation, with or without a GUI. starccm_server_start "
     "opens a .sim without a GUI, so no screen control is needed; ask the user before opening one with a licence. "
     "Before any macro: run starccm_session_info, check every API call with starccm_api_lookup, and ask the user "
@@ -58,6 +58,18 @@ def _error(e: Exception) -> str:
 
 async def _sim(path: str) -> simfile.SimFile:
     return await asyncio.to_thread(simfile.open_sim, path)
+
+
+class _Labels:
+    """Names of the options that a .sim stores as indices, from the local API reference. Each class is read once."""
+
+    def __init__(self) -> None:
+        self.known: dict[str, dict[int, str] | None] = {}
+
+    async def __call__(self, option: str, i: Any) -> str:
+        if option not in self.known:
+            self.known[option] = await asyncio.to_thread(docs.option_names, option)
+        return (self.known[option] or {}).get(i, f"index {i}") if isinstance(i, int) else f"index {i}"
 
 
 # ---- .sim files -------------------------------------------------------------------------------------
@@ -111,15 +123,9 @@ async def starccm_sim_boundaries(
     try:
         sim = await _sim(path)
         out = simfile.boundaries(sim, region, name)
-        labels: dict[str, dict[int, str] | None] = {}
+        label = _Labels()
         for b in out:
-            named = {}
-            for opt, i in b["options_selected_index"].items():
-                if opt not in labels:
-                    labels[opt] = await asyncio.to_thread(docs.option_names, opt)
-                lab = labels[opt]
-                named[opt] = lab.get(i, f"index {i}") if lab and isinstance(i, int) else f"index {i}"
-            b["options"] = named
+            b["options"] = {opt: await label(opt, i) for opt, i in b["options_selected_index"].items()}
         return _json(out) if out else "No boundaries matched. Use starccm_sim_overview to see region names."
     except Exception as e:
         raise ToolError(_error(e)) from e
@@ -197,6 +203,39 @@ async def starccm_sim_object(
             raise ToolError(f"Error: record {record} does not exist or could not be parsed.")
         return _json({"record": record, "class": sim.cls(record), "name": d.get("PresentationName"),
                       "settings": sim.settings(record, depth)})
+    except Exception as e:
+        raise ToolError(_error(e)) from e
+
+
+@mcp.tool(name="starccm_sim_compare", annotations=_ro("Compare the setup of two .sim"))
+async def starccm_sim_compare(
+    path_a: SimPath,
+    path_b: SimPath,
+    pattern: Annotated[str | None, Field(description="Only the rows whose object path or setting match this regular "
+                                                     "expression, case-insensitive (e.g. 'RegionManager', 'Solver')")] = None,
+    show_all: Annotated[bool, Field(description="Also the differences counted in not_shown")] = False,
+    limit: Annotated[int, Field(description="Rows of each list", ge=1, le=1000)] = 60,
+    offset: Annotated[int, Field(description="Rows of each list to skip, when has_more is true", ge=0)] = 0,
+) -> str:
+    """What changes between two .sim files: parameters, physics models, boundary conditions, mesh settings, solvers,
+    stopping criteria, reports... It reads both from disk, without STAR-CCM+ or a licence, and modifies neither.
+
+    Objects are paired by name, from the simulation down, so one that was renamed appears in both only_in lists.
+    - changed: settings with another value, with value, units and expression. Of a list, only the items that differ.
+    - recalculated: the expression is the same in both and its stored value is not, because something it depends on
+      changed or because one file did not evaluate it again.
+    - only_in_a, only_in_b: objects that the other file lacks, with how many objects they hold.
+    - not_shown: differences that are not setup, counted by reason: results, scenes and plots, mesh, numbering.
+    Options are stored as indices; `a_option` and `b_option` name them when the local Java API reference does.
+    """
+    try:
+        a, b = await _sim(path_a), await _sim(path_b)
+        out = await asyncio.to_thread(compare.compare, a, b, pattern, show_all, limit, offset)
+        label = _Labels()
+        for row in out["changed"]:
+            if row["setting"] == "Selected":
+                row["a_option"], row["b_option"] = await label(row["class"], row["a"]), await label(row["class"], row["b"])
+        return _json(out)
     except Exception as e:
         raise ToolError(_error(e)) from e
 
