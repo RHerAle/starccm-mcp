@@ -179,8 +179,8 @@ Siemens does not document the format. This is what was observed on files saved b
 - From byte N to the end of the file, each line is one object written as a Python-like dict, and object
   `r` sits on line `r + 2`.
 - Integers with an `L` suffix are Java longs: references to other objects, and also some counts and offsets
-  (`CellCount`, `dataKey`, `ObjectId`), which the reader tells apart by the name of the field: it has a list made from
-  122 files. Integers without the suffix (`NumberSamples`, `MaxCycles`, `Selected`)
+  (`CellCount`, `dataKey`, `ObjectId`), which the reader tells apart by the name of the field. Its list of names was
+  checked on 122 files, from 2020.2.1 to 2510. Integers without the suffix (`NumberSamples`, `MaxCycles`, `Selected`)
   are plain values, even when they equal a record number, and the reader never follows them. Checked on files
   from 2021.1.1, 2210, 2502 and 2510.
 - The boundary type sits under `StageableConditionType.BoundaryType` in files from 2310, 2502 and 2510, and

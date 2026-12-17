@@ -214,7 +214,7 @@ async def starccm_sim_compare(
     path_b: SimPath,
     pattern: Annotated[str | None, Field(description="Only the rows whose object path or setting match this regular "
                                                      "expression, case-insensitive (e.g. 'RegionManager', 'Solver')")] = None,
-    show_all: Annotated[bool, Field(description="Also the differences counted in not_shown")] = False,
+    show_all: Annotated[bool, Field(description="Also what not_shown counts: results, scenes, numbering...")] = False,
     limit: Annotated[int, Field(description="Rows of each list", ge=1, le=1000)] = 60,
     offset: Annotated[int, Field(description="Rows of each list to skip, when has_more is true", ge=0)] = 0,
 ) -> str:
@@ -222,12 +222,13 @@ async def starccm_sim_compare(
     stopping criteria, reports... It reads both from disk, without STAR-CCM+ or a licence, and modifies neither.
 
     Objects are paired by name, from the simulation down, so one that was renamed appears in both only_in lists.
-    - changed: settings with another value, with value, units and expression. Of a list of objects, only those that differ.
+    - changed: settings with another value, with value, units and expression. Of a list of names, only those that differ.
     - recalculated: the expression and the units are the same and the stored value is not, because something it depends on
       changed or because one file did not evaluate it again.
     - only_in_a, only_in_b: objects that the other file lacks, with how many objects they hold.
     - not_shown: differences left out, counted by reason: results, scenes and plots, mesh, numbering and others.
-    Objects without a name of their own are compared inside the one that uses them, two levels deep.
+    Objects that hang from no other one are compared inside the one that uses them, two levels deep. In them, run state
+    and numbering are not counted and only come with show_all.
     Options are stored as indices; `a_option` and `b_option` name them when the local Java API reference does.
     """
     try:
