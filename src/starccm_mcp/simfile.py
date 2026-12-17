@@ -259,9 +259,16 @@ def overview(sim: SimFile, history: int = 5) -> dict:
     criteria = []
     for r in sim.ids(*[c for c in sim.by_class if c.endswith("StoppingCriterion")]):
         d = sim.rec(r)
+        settings = sim.settings(r, 1)
+        if sim.is_ref(d.get("CriterionType")):
+            # A criterion on a monitor stores the settings of every type (asymptotic, minimum...). CriterionType points
+            # at the one in use. In 971 criteria of 88 files (2021.1.1, 2210, 2502 and 2510) it matched the index in
+            # CriterionOption: 0 minimum, 2 asymptotic, 4 relative change. No file had maximum or standard deviation.
+            settings = {k: v for k, v in sim.settings(r, 0).items() if not k.startswith("Criterion")}
+            settings["CriterionType"] = sim._ref_summary(d["CriterionType"], 1, set())
         criteria.append({"name": d.get("PresentationName"), "class": sim.cls(r), "used": d.get("IsUsed"),
                          "satisfied": d.get("IsSatisfied"),
-                         "settings": {k: v for k, v in sim.settings(r, 1).items()
+                         "settings": {k: v for k, v in settings.items()
                                       if k not in ("IsUsed", "IsSatisfied", "LogicalOperationOption")}})
     continua = []
     for r in sim.ids("PhysicsContinuum", "MeshContinuum"):
