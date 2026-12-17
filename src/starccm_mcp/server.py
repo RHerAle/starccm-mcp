@@ -227,8 +227,8 @@ async def starccm_sim_compare(
       changed or because one file did not evaluate it again.
     - only_in_a, only_in_b: objects that the other file lacks, with how many objects they hold.
     - not_shown: differences left out, counted by reason: results, scenes and plots, mesh, numbering and others.
-    Objects that hang from no other one are compared inside the one that uses them, two levels deep. In them, run state
-    and numbering are not counted and only come with show_all.
+    Objects whose chain of parents does not reach the simulation are compared inside the one that uses them, two levels
+    deep. In them, run state and numbering are not counted and only come with show_all.
     Options are stored as indices; `a_option` and `b_option` name them when the local Java API reference does.
     """
     try:

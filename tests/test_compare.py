@@ -133,6 +133,18 @@ def test_a_count_that_the_user_sets_is_not_a_result(tmp_path, field, shown):
     assert len(out["changed"]) == shown
 
 
+def test_a_field_called_value_is_not_a_quantity(tmp_path):
+    a, b = (sim(tmp_path, n, (11, "'FaceCount': 40L", f"'value': {{'definition': 'x', 'k': {k}}}")) for n, k in (("a", 1), ("b", 2)))
+    assert rows(compare.compare(a, b)) == [("RegionManager > Air > wall", "value", {"k": 1}, {"k": 2})]
+
+
+def test_an_object_under_one_without_parent_is_compared_where_it_is_used(tmp_path):
+    extra = ["{'ClassName': 'star.common.Outer', 'Inner': 26L}", "{'ClassName': 'star.common.Inner', 'Parent': 25L, 'Limit': 1}"]
+    use = (17, "'Seniority': 4", "'Extra': 25L")
+    out = compare.compare(sim(tmp_path, "a", use, extra=extra), sim(tmp_path, "b", use, extra=[extra[0], extra[1].replace("1}", "2}")]))
+    assert rows(out) == [("ContinuumManager > Physics 1 > Segregated Flow", "Extra", {"Inner": {"Limit": 1}}, {"Inner": {"Limit": 2}})]
+
+
 def test_field_functions_of_the_user_are_setup(tmp_path):
     def functions(cls, selected):
         return ["{'ClassName': 'star.common.FieldFunctionManager', 'Parent': 1L}",

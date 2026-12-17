@@ -225,9 +225,9 @@ def compare(sim_a: SimFile, sim_b: SimFile, pattern: str | None = None, show_all
             ra_, rb_ = _reduce(va, vb)
             if not why and _empty(ra_) and _empty(rb_):
                 why, ra_, rb_ = "order of a list", va, vb
-            if (k == "value" and isinstance(va, dict) and isinstance(vb, dict) and va.get("definition")
-                    and (va["definition"], va.get("units")) == (vb.get("definition"), vb.get("units"))):
-                add("recalculated", path, label, k, why, {"definition": va["definition"], "units": va.get("units"),
+            if ("class" not in x and "class" not in y and va.get("definition")  # two quantities: see settings()
+                    and (va["definition"], va["units"]) == (vb.get("definition"), vb["units"])):
+                add("recalculated", path, label, k, why, {"definition": va["definition"], "units": va["units"],
                                                           "a": va["value"], "b": vb["value"]})
             else:
                 add("changed", path, label, k, why, {"class": cls, "setting": k, "a": _short(ra_), "b": _short(rb_),

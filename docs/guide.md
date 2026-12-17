@@ -163,9 +163,9 @@ find out what a teammate touched, or to know what separates a case that converge
 - **`unreadable_records`** only appears if some object of either file could not be read, and its differences are then
   unknown. It did not happen in the 122 files checked.
 
-Objects that hang from no other one are compared inside the one that uses them, two levels deep. In them, run state and
-numbering are not counted in `not_shown` and only come with `show_all`. In the 15 files checked, what is deeper is mostly
-names of CAD faces and stored results.
+Most objects hang from another one, up to the simulation, and that chain of names is the path in `object`. The ones whose
+chain does not reach the simulation have no path: they are compared inside the object that uses them, two levels deep. In them, run state and numbering are not counted in `not_shown` and only come with `show_all`. In the 15 files
+checked, what is deeper is mostly names of CAD faces and stored results.
 
 Objects are paired by name. If one was renamed, it appears in both `only_in` lists and its settings are not compared.
 Files saved by different versions of STAR-CCM+ can be compared, but then the `only_in` lists also have the objects that only
