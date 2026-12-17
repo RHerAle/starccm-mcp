@@ -77,7 +77,7 @@ For **Claude Desktop**, in `claude_desktop_config.json`:
 }
 ```
 
-To update, run `uvx --refresh starccm-mcp` once, close it with Ctrl+C and restart your client.
+To update, run `uvx starccm-mcp@latest` once, close it with Ctrl+C and restart your client.
 
 ### From a clone
 
