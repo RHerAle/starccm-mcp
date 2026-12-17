@@ -360,6 +360,19 @@ def test_reports_cut_short_are_an_error(home):
         asyncio.run(server.starccm_session_reports(47827))
 
 
+@pytest.mark.parametrize("command, expected", [
+    ("StepSimulation", "the solver is iterating: wait until it stops"), ("Mesh", "busy .Mesh.: wait until it ends")])
+@pytest.mark.parametrize("ask", [server.starccm_session_reports, server.starccm_session_info,
+                                 lambda port: server.starccm_image(port, "Mesh Scene 1")])
+def test_a_busy_server_says_to_wait(home, monkeypatch, ask, command, expected):
+    async def run_macro(*args, **kwargs):
+        return {"timed_out": False, "output": f"error: The Server is currently busy executing {command} and cannot "
+                                              "execute the command: RestoreState\n   error: Server Error"}
+    monkeypatch.setattr(server.jobs, "run_macro", run_macro)
+    with pytest.raises(server.ToolError, match=expected):
+        asyncio.run(ask(47827))
+
+
 def test_report_names_cannot_inject_java():
     src = session.reports_macro(['CL"}; System.exit(0); String[] x = {"', "α\\"])
     assert '"CL\\"}; System.exit(0); String[] x = {\\"", "\\u03b1\\\\"' in src
