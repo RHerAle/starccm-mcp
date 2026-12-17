@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.RHerAle/starccm-mcp",
+  "title": "STAR-CCM+",
+  "description": "Read Simcenter STAR-CCM+ .sim files and logs without a licence; search docs; run checked macros.",
+  "repository": {
+    "url": "https://github.com/RHerAle/starccm-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "starccm-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
