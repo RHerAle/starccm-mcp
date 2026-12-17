@@ -84,8 +84,8 @@ Type, options and values of each boundary.
 | `name` | all | Only the boundary with this name |
 
 ```json
-{"region": "fluid", "name": "inlet", "type": "FreeStreamBoundary",
- "options": {"FlowDirectionOption": "Components"},
+{"region": "fluid", "name": "inlet", "type": "FreeStreamBoundary", "record": 4,
+ "options_selected_index": {"FlowDirectionOption": 1}, "options": {"FlowDirectionOption": "Components"},
  "values": {"MachNumberProfile": {"method": "ConstantScalarProfileMethod", "value": 0.7, "units": "", "definition": "${M}"}}}
 ```
 
@@ -154,12 +154,17 @@ find out what a teammate touched, or to know what separates a case that converge
  "not_shown": {"results and run state": 108, "scenes, plots and views": 39}}
 ```
 
-- **`changed`**: somebody set another value. Of a list, only the items that differ.
-- **`recalculated`**: the expression is the same and its value is not, because something it depends on changed or because
-  one of the files did not evaluate it again. Here the inlet follows the parameter.
+- **`changed`**: somebody set another value. Of a list of objects, only those that differ.
+- **`recalculated`**: the expression and the units are the same and the value is not, because something it depends on
+  changed or because one of the files did not evaluate it again. Here the inlet follows the parameter.
 - **`only_in_a`, `only_in_b`**: objects that the other file does not have.
-- **`not_shown`**: how many differences were left out, by reason. They are results, scenes, the mesh itself and internal
-  numbering.
+- **`not_shown`**: differences left out, counted by reason: results, scenes, the mesh itself, internal numbering and
+  others. With `pattern`, it only counts those that match.
+- **`unreadable_records`** only appears if some object could not be read, and its differences are then unknown. It did not
+  happen in the 122 files checked.
+
+Objects without a name of their own are compared inside the one that uses them, two levels deep. In the 15 files checked,
+what is deeper is names of CAD faces and stored results.
 
 Objects are paired by name. If one was renamed, it appears in both `only_in` lists and its settings are not compared.
 Files saved by different versions of STAR-CCM+ can be compared, but then the `only_in` lists also have the objects that only
@@ -334,7 +339,8 @@ Closes a server that the assistant opened, and frees its licence. It never close
 | `port` | | |
 | `discard_changes` | `false` | Close even if there may be unsaved changes or a window is connected |
 
-Without `discard_changes`, it refuses if a window is connected or if the last macro did not end with a save.
+Without `discard_changes`, it refuses if a window or a macro is connected or, on a server that is not `readonly`, if the
+last macro did not end with a save.
 
 ## Background jobs
 

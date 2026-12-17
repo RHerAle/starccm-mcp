@@ -222,11 +222,12 @@ async def starccm_sim_compare(
     stopping criteria, reports... It reads both from disk, without STAR-CCM+ or a licence, and modifies neither.
 
     Objects are paired by name, from the simulation down, so one that was renamed appears in both only_in lists.
-    - changed: settings with another value, with value, units and expression. Of a list, only the items that differ.
-    - recalculated: the expression is the same in both and its stored value is not, because something it depends on
+    - changed: settings with another value, with value, units and expression. Of a list of objects, only those that differ.
+    - recalculated: the expression and the units are the same and the stored value is not, because something it depends on
       changed or because one file did not evaluate it again.
     - only_in_a, only_in_b: objects that the other file lacks, with how many objects they hold.
-    - not_shown: differences that are not setup, counted by reason: results, scenes and plots, mesh, numbering.
+    - not_shown: differences left out, counted by reason: results, scenes and plots, mesh, numbering and others.
+    Objects without a name of their own are compared inside the one that uses them, two levels deep.
     Options are stored as indices; `a_option` and `b_option` name them when the local Java API reference does.
     """
     try:
@@ -393,9 +394,8 @@ async def starccm_session_reports(
         if out.pop("done", None) != "ok":
             raise ToolError(_json({"error": "the reports macro did not finish", "timed_out": res["timed_out"], **out,
                                    "errors": trimmed["errors"], "output_tail": trimmed["output"]}))
-        others = out.pop("others")
-        found = {r["name"].lower() for r in out["reports"]}
-        missing = [n for n in names or [] if n.lower() not in found]
+        others, found = out.pop("others"), out.pop("wanted")
+        missing = [n for i, n in enumerate(names or []) if i not in found]
         if missing:
             out["not_found"] = {"names": missing, "other_reports": others}
         return _json(out)

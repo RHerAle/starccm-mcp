@@ -13,7 +13,7 @@ STATE = [
     "",
     "{'ClassName': 'StarVersion', 'PresentationVersion': '2502.0001', 'ReleaseNumber': '20.02.008'}",
     "{'ClassName': 'star.common.Simulation', 'name': 'demo', 'parallel': true, 'TaskManager': 0L}",  # 1
-    "{'ClassName': 'star.common.SimulationIterator', 'CurrentIteration': 3L}",  # 2
+    "{'ClassName': 'star.common.SimulationIterator', 'CurrentIteration': 3}",  # 2
     "{'ClassName': 'star.common.Region', 'PresentationName': 'fluid'}",  # 3
     "{'ClassName': 'star.common.Boundary', 'PresentationName': 'inlet', 'Region': 3L, "
     "'StageableConditionType': 5L, 'Objects': 7L}",  # 4
@@ -31,9 +31,9 @@ STATE = [
     "{'ClassName': 'star.base.report.MonitorManager', 'Keys': [17L, 35L, 38L, 40L, 42L]}",  # 16
     "{'ClassName': 'star.base.report.ReportMonitor', 'PresentationName': 'CD Monitor', 'XAxisData': 18L, "
     "'MultiYAxisData': 19L, 'Report': 21L}",  # 17
-    "{'ClassName': 'MasterArray<Float8>', 'dataKey': XKEYL, 'size': 3L}",  # 18
+    "{'ClassName': 'MasterArray<Float8>', 'dataKey': XKEYL, 'size': 3}",  # 18
     "{'ClassName': 'YAxisValues', 'keys': ['YAxisData'], 'values': [20L]}",  # 19
-    "{'ClassName': 'MasterArray<Float8>', 'dataKey': YKEYL, 'size': 3L}",  # 20
+    "{'ClassName': 'MasterArray<Float8>', 'dataKey': YKEYL, 'size': 3}",  # 20
     "{'ClassName': 'star.flow.ForceCoefficientReport', 'PresentationName': 'CD', 'ReferenceVelocity': 22L, "
     "'Parent': 16L}",  # 21
     "{'ClassName': 'star.common.ScalarPhysicalQuantity', 'Definition': '${V}', 'Value': 10.0, 'Units': 15L}",  # 22
