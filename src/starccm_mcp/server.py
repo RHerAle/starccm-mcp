@@ -70,8 +70,8 @@ async def starccm_sim_overview(
 
     Returns JSON with: STAR-CCM+ version that saved it, current iteration, volume mesh size (cells, faces,
     vertices), regions, number of boundaries, physics continua with their models, global parameters,
-    reports, monitors, mesh operations, scenes, stopping criteria (used/satisfied and their limits) and the
-    last save-history entries. Start here, then use starccm_sim_parameters, starccm_sim_boundaries,
+    reports, monitors, mesh operations, scenes, stopping criteria (used/satisfied and the limits of the type in
+    use) and the last save-history entries. Start here, then use starccm_sim_parameters, starccm_sim_boundaries,
     starccm_sim_monitors or starccm_sim_object for details. The file is never modified.
     """
     try:
@@ -242,12 +242,13 @@ async def starccm_log_tail(
 # ---- documentation ----------------------------------------------------------------------------------
 @mcp.tool(name="starccm_docs_search", annotations=_ro("Search the STAR-CCM+ user guide"))
 async def starccm_docs_search(
-    query: Annotated[str, Field(description="Words that must all appear, e.g. 'free stream reference pressure'", min_length=2)],
+    query: Annotated[str, Field(description="Words to look for, e.g. 'free stream reference pressure'", min_length=2)],
     limit: Annotated[int, Field(ge=1, le=50)] = 10,
     regex: Annotated[bool, Field(description="Treat query as one regular expression")] = False,
 ) -> str:
     """Searches the HTML user guide installed with STAR-CCM+ (built into a local index on first use, a few
-    seconds). Returns page ids, titles and a snippet; read a page with starccm_docs_page."""
+    seconds). Returns page ids, titles and a snippet; read a page with starccm_docs_page. When no page has every
+    word, it returns the pages that have the most, each with the words it lacks in `missing`."""
     try:
         return _json(await asyncio.to_thread(docs.search_manual, query, limit, regex))
     except Exception as e:
@@ -290,11 +291,11 @@ async def starccm_session_list() -> str:
     """Running STAR-CCM+ servers on this machine (Windows): port, server process, start time, connected
     clients and, when a GUI is connected, the simulation name from its window title (a window with several
     simulations shows only one name). Servers opened by starccm_server_start carry their job and .sim path in
-    `started_by_mcp`. Licence data is never returned."""
+    `started_by_mcp` once they have announced their port. Licence data is never returned."""
     try:
         data = await asyncio.to_thread(session.list_sessions)
         for s in data:
-            job = await asyncio.to_thread(jobs.own_server, s["port"], data)
+            job = await asyncio.to_thread(jobs.own_server, s["port"])
             if job and "ready" in job:  # while ours loads, another server may hold the port it asked for
                 s["started_by_mcp"] = {k: job[k] for k in ("job_id", "sim_path", "licence")}
         return _json(data) if data else "No STAR-CCM+ server is listening on ports 47827-47999."
@@ -337,8 +338,8 @@ async def starccm_run_macro(
     port: Annotated[int, Field(description="Server port from starccm_session_list", ge=1024, le=65535)],
     source: Annotated[str | None, Field(description="Full Java source of the macro: a public class extending "
                                                     "StarMacro, with execute()")] = None,
-    macro_path: Annotated[str | None, Field(description="Path of an existing .java macro (instead of "
-                                                        "source)")] = None,
+    macro_path: Annotated[str | None, Field(description="Path (better absolute) of an existing .java "
+                                                        "macro, instead of source")] = None,
     expected_sim: Annotated[str | None, Field(description="Run only if this is the name of the simulation open on the "
                                                           "port (checked on the server, just before the macro)")] = None,
     allow_risky: Annotated[bool, Field(description="Allow operations that save, delete, close, run the solver or touch "
@@ -408,8 +409,9 @@ async def starccm_image(
     render on a read-only server."""
     try:
         await _check_port(port)
-        png = await asyncio.to_thread(jobs.new_folder) / "image.png"
-        res = await jobs.run_macro(port, session.image_macro(name, png, width, height), timeout_s, builtin=True)
+        d = await asyncio.to_thread(jobs.new_folder)
+        png = d / "image.png"
+        res = await jobs.run_macro(port, session.image_macro(name, png, width, height), timeout_s, builtin=True, d=d)
         if not png.is_file():
             trimmed = session.trim_output(res["output"], 2000)
             if "error|readonly" in trimmed["tagged_lines"]:
@@ -465,9 +467,10 @@ async def starccm_server_stop(
                                                        "keep or the user agreed")] = False,
 ) -> str:
     """Closes a server opened with starccm_server_start and frees its licence. It never touches the ones the
-    user opened. It refuses if the output of the last macro did not end with a save or a window on this computer
-    is connected, unless discard_changes=True. It cannot see changes made after that save without printing
-    anything, or from a window that has already disconnected: ask the user if they connected one."""
+    user opened. Unless discard_changes=True, it refuses in two cases: a window or a macro on this computer is
+    connected, or, on a server that is not read-only, the output of the last macro did not end with a save. It
+    cannot see changes made after that save without printing anything, or from a window that has already
+    disconnected: ask the user if they connected one."""
     try:
         if not discard_changes and os.name == "nt":
             sessions = await asyncio.to_thread(session.list_sessions)
@@ -481,7 +484,9 @@ async def starccm_server_stop(
 @mcp.tool(name="starccm_job_list", annotations=_ro("List background jobs"))
 async def starccm_job_list(limit: Annotated[int, Field(ge=1, le=200)] = 20) -> str:
     """Macros and servers started by this MCP, newest first, with their state: running, finished, cancelled or
-    lost (it stopped reporting, for example after a restart of the computer)."""
+    lost (it ended without leaving a result, for example when the computer restarted). `unwatched` in a running one
+    means that the process that watches it stopped reporting: its output may not be recorded any more, but
+    starccm_server_stop or starccm_job_cancel can still end it."""
     try:
         return _json((await asyncio.to_thread(jobs.listing))[:limit])
     except Exception as e:
@@ -495,11 +500,12 @@ async def starccm_job_status(
     max_chars: Annotated[int, Field(description="Characters of output to return from the end", ge=0, le=100000)] = 4000,
 ) -> str:
     """State, exit code and output so far of a background job. `tagged_lines` are the lines the macro printed
-    with the 'MCP|' prefix. `hint` tells if the macro did not run because of expected_sim."""
+    with the 'MCP|' prefix. `log` is the file with the whole output: starccm_log_summary reads the iteration table
+    and the solver events from it. `hint` explains a licence error or a problem with expected_sim."""
     try:
         st = await jobs.wait(job_id, wait_s)
         text = await asyncio.to_thread(jobs.log_text, job_id)
-        return _json({**st, **session.trim_output(text, max_chars), "hint": jobs.guard_problem(st, text) or jobs.licence_hint(text)})
+        return _json({**st, **session.trim_output(text, max_chars), "hint": await asyncio.to_thread(jobs.guard_problem, st) or jobs.licence_hint(text)})
     except Exception as e:
         raise ToolError(_error(e)) from e
 
@@ -513,8 +519,24 @@ async def starccm_job_cancel(job_id: Annotated[str, Field(description="Id of a m
     try:
         if jobs.status(job_id)["kind"] != "macro":
             raise ToolError("Error: that job is a server; use starccm_server_stop.")
-        jobs.cancel(job_id)
+        await asyncio.to_thread(jobs.cancel, job_id)
         return _json(await jobs.wait(job_id, 20))
+    except Exception as e:
+        raise ToolError(_error(e)) from e
+
+
+@mcp.tool(name="starccm_job_clean", annotations=ToolAnnotations(
+    title="Delete the folders of old jobs", read_only_hint=False, destructive_hint=True, idempotent_hint=True,
+    open_world_hint=False))
+async def starccm_job_clean(
+    older_than_days: Annotated[float, Field(description="Only jobs without activity for this long (at least one hour)",
+                                            ge=0, le=3650)] = 30,
+) -> str:
+    """Deletes for good the folders of jobs that ended: their logs, the macros passed as `source` and the pictures
+    of starccm_image. It keeps running jobs, the macros of a server that is still open and any folder with a file
+    that a macro wrote there; `kept` lists those. Copy first any picture that the user wants to keep."""
+    try:
+        return _json(await asyncio.to_thread(jobs.clean, older_than_days))
     except Exception as e:
         raise ToolError(_error(e)) from e
 

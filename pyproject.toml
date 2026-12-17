@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "starccm-mcp"
 version = "0.1.0"
-description = "Unofficial MCP server for Simcenter STAR-CCM+: read .sim files and logs without a licence, search the local docs, run macros on an open session."
+description = "Unofficial MCP server for Simcenter STAR-CCM+: read .sim files and logs without a licence, search the local docs, open servers without a GUI, run macros and render images."
 readme = "README.md"
 license = "GPL-3.0-only"
 license-files = ["LICENSE", "NOTICE", "AUTHORS"]
