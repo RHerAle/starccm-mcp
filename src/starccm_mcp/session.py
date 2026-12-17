@@ -18,6 +18,7 @@ the full rights of the user and of the STAR-CCM+ server. Never run macros from s
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -290,3 +291,94 @@ def parse_info(tagged: list[str]) -> dict:
         elif key in ("report", "monitor", "scene", "plot"):
             info[key + "s"].append(val)
     return info
+
+
+def reports_macro(names: list[str]) -> str:
+    """Value of each report and the last sample that each of its monitors stored, both in the units of the report."""
+    return """
+import star.base.report.*;
+import star.common.*;
+
+public class StarccmMcpReports extends StarMacro {
+  private Simulation sim;
+  private void p(String k, String v) { sim.println("MCP|" + k + "|" + v.replace("\\r", " ").replace("\\n", " ")); }
+  private double inUnits(Report r, double si) {
+    return r.getIsDeltaValue() ? r.getUnits().convertDeltaOutput(si) : r.getUnits().convertOutput(si);
+  }
+  public void execute() {
+    sim = getActiveSimulation();
+    String[] wanted = {NAMES};
+    boolean readOnly = sim.isReadOnly();
+    p("simulation", sim.getPresentationName());
+    p("iteration", String.valueOf(sim.getSimulationIterator().getCurrentIteration()));
+    p("read_only", String.valueOf(readOnly));
+    IterationMonitor iterations = sim.getMonitorManager().getIterationMonitor();
+    for (Object o : sim.getReportManager().getObjects()) {
+      Report r = (Report) o;
+      boolean use = wanted.length == 0;
+      for (String w : wanted) use = use || w.equalsIgnoreCase(r.getPresentationName());
+      p(use ? "report" : "other", r.getPresentationName());
+      if (!use) continue;
+      p("class", r.getClass().getSimpleName());
+      try { p("units", r.getUnits().getPresentationName()); } catch (Exception e) { p("error", "units: " + e); }
+      if (!readOnly) {
+        try { p("value", String.valueOf(r.getReportMonitorValue())); } catch (Exception e) { p("error", "value: " + e); }
+      }
+      for (Monitor m : sim.getMonitorManager().getMonitors()) {
+        if (!(m instanceof ReportMonitor) || ((ReportMonitor) m).getReport() != r) continue;
+        ReportMonitor q = (ReportMonitor) m;
+        p("monitor", q.getPresentationName());
+        try {
+          MonitorData d = q.getAllSamples(iterations);
+          double[] x = d.getXValues(), y = d.getYValues();
+          p("samples", String.valueOf(y.length));
+          if (y.length == 0 || x.length != y.length) continue;
+          p("last_iteration", String.valueOf((long) x[x.length - 1]));
+          if (q.isNormalized()) p("last_normalized", String.valueOf(y[y.length - 1]));
+          else p("last_value", String.valueOf(inUnits(r, y[y.length - 1])));
+        } catch (Exception e) { p("error", "monitor: " + e); }
+      }
+    }
+    p("done", "ok");
+  }
+}
+""".replace("NAMES", ", ".join(map(java_string, names)))
+
+
+def _float(text: str) -> float | str:
+    """A number, or the text when JSON has no number for it (NaN, Infinity)."""
+    v = float(text)
+    return v if math.isfinite(v) else text
+
+
+def parse_reports(tagged: list[str]) -> dict:
+    reports: list[dict] = []
+    out: dict = {"simulation": None, "iteration": None, "read_only": None, "reports": reports, "others": []}
+    for line in tagged:
+        key, _, val = line.partition("|")
+        if key in ("simulation", "read_only", "done"):
+            out[key] = val == "true" if key == "read_only" else val
+        elif key == "iteration":
+            out[key] = int(val)
+        elif key == "other":
+            out["others"].append(val)
+        elif key == "report":
+            report = {"name": val, "value": None, "monitors": []}
+            reports.append(report)
+            target = report
+        elif not reports:
+            continue  # lines of the guard macro
+        elif key == "monitor":
+            target = {"name": val}
+            report["monitors"].append(target)
+        elif key in ("class", "units"):
+            report[key] = val
+        elif key == "value":
+            report[key] = _float(val)
+        elif key in ("samples", "last_iteration"):
+            target[key] = int(val)
+        elif key in ("last_value", "last_normalized"):
+            target[key] = _float(val)
+        elif key == "error":
+            report.setdefault("errors", []).append(val)
+    return out

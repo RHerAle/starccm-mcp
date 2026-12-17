@@ -47,6 +47,8 @@ for m in args[args.index("-batch") + 1].split(","):
         time.sleep(1)
     if "StarccmMcpImage" in m:
         pathlib.Path(json.loads(re.search(r'new File\\((".*?")\\)', src).group(1))).write_bytes(b"\\x89PNG fake")
+    if "StarccmMcpReports" in m:
+        print(pathlib.Path(__file__).with_name("reports.txt").read_text(), flush=True)
     if "StarccmMcpStop" in m:
         target = pathlib.Path(pathlib.Path(__file__).with_name("open_sim").read_text())
         pathlib.Path(str(target) + ".stop").touch()
@@ -316,6 +318,43 @@ def test_image_reaches_the_client(home):
     kinds = [c.type for c in getattr(res, "content", res)]
     assert kinds == ["text", "image"]
     assert (jobs.folder(jobs.listing()[0]["job_id"]) / "image.png").is_file() and len(jobs.listing()) == 1
+
+
+REPORTS = """MCP|simulation|wing
+MCP|iteration|500
+MCP|read_only|{read_only}
+MCP|report|CL
+MCP|class|ForceCoefficientReport
+MCP|units|
+{value}MCP|monitor|CL Monitor
+MCP|samples|50
+MCP|last_iteration|490
+MCP|last_value|0.41
+MCP|other|Tip | angle
+MCP|done|ok"""
+
+
+@pytest.mark.parametrize("read_only, value, expected", [
+    ("true", "", None), ("false", "MCP|value|0.42\n", 0.42), ("false", "MCP|value|NaN\n", "NaN")])
+def test_reports_reach_the_client(home, read_only, value, expected):
+    (home / "ccm" / "star" / "bin" / "reports.txt").write_text(REPORTS.format(read_only=read_only, value=value))
+    out = json.loads(asyncio.run(server.starccm_session_reports(47827, ["cl", "Drag"])))
+    assert (out["iteration"], out["read_only"]) == (500, read_only == "true")
+    assert out["reports"] == [{"name": "CL", "value": expected, "class": "ForceCoefficientReport", "units": "",
+                               "monitors": [{"name": "CL Monitor", "samples": 50, "last_iteration": 490, "last_value": 0.41}]}]
+    assert out["not_found"] == {"names": ["Drag"], "other_reports": ["Tip | angle"]}
+
+
+def test_reports_cut_short_are_an_error(home):
+    (home / "ccm" / "star" / "bin" / "reports.txt").write_text(REPORTS.format(read_only="false", value="").replace("MCP|done|ok", ""))
+    with pytest.raises(server.ToolError, match="did not finish"):
+        asyncio.run(server.starccm_session_reports(47827))
+
+
+def test_report_names_cannot_inject_java():
+    src = session.reports_macro(['CL"}; System.exit(0); String[] x = {"', "α\\"])
+    assert '"CL\\"}; System.exit(0); String[] x = {\\"", "\\u03b1\\\\"' in src
+    assert session.check_macro(src) == []
 
 
 # ---- servers -----------------------------------------------------------------------------------------
