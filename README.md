@@ -42,6 +42,7 @@ for you.
 | `starccm_image` | Render a scene or a plot to PNG | yes |
 | `starccm_server_start` / `starccm_server_stop` | Open a `.sim` on a server without a GUI, and close it | yes |
 | `starccm_job_list` / `starccm_job_status` / `starccm_job_cancel` | List and follow background macros and servers, and cancel a macro | yes |
+| `starccm_job_clean` | Delete the folders of old jobs | no |
 
 ¹ Option names, such as `Components` instead of `index 1`, are looked up in the local Java API reference when it is installed. An index the reference gives no value for stays as `index N`.
 
@@ -93,9 +94,12 @@ licence server and `LM_PROJECT` with your key. STAR-CCM+ reads them by itself. N
 argument, and you should never paste one in a chat.
 
 Macros and servers started this way are *jobs*. Each one is a folder in `~/.starccm-mcp/jobs` (or
-`STARCCM_MCP_JOBS`) with its masked log and its result. It goes on if the MCP call is cut or the MCP server
-ends, unless the MCP client ends every process that it started. Nothing deletes those folders: remove them when
-you no longer need them. A relative `java.io.File` in a macro starts at that folder, so use absolute paths.
+`STARCCM_MCP_JOBS`) with its masked log, its result and, for `starccm_image`, the picture. It goes on if the MCP
+call is cut or the MCP server ends, unless the MCP client ends every process that it started. A relative
+`java.io.File` in a macro starts at that folder, so use absolute paths.
+
+Job folders stay until `starccm_job_clean` is called. It deletes those without activity for 30 days, or the days
+you say, and keeps running jobs, the macros of an open server and any folder with a file that a macro wrote there.
 
 With 2502 on Windows, a server started this way listens on every network interface of the computer, not only on
 `localhost`. If others can reach your computer, check that your firewall blocks ports 47827 and up.
@@ -126,19 +130,23 @@ With 2502 on Windows, a server started this way listens on every network interfa
     simulation or a `Class` object in another variable first), file writes through STAR-CCM+'s own APIs are
     only partly recognised, and Java has more ways to reach the outside than any list can name.
   - `expected_sim` is checked on the server by a first macro, which disconnects if another simulation is open, so
-    yours does not run. If that first macro does not compile, yours runs anyway. `starccm_run_macro` then returns an
-    error that says so; for a background macro, the `hint` of `starccm_job_status` does.
+    yours does not run. If that first macro does not compile, yours runs anyway (it does compile with 2502, the
+    only version tested). `starccm_run_macro` then returns an error that says so; for a background macro, the `hint` of
+    `starccm_job_status` does once it ends.
   - On a timeout, only the batch client is killed. The server and your GUI keep running.
 - **Macros do not auto-save.** A batch client that ends normally asks the server to auto-save, which can leave a
   `name@iteration.sim` next to your file, and closes the server if nobody else is connected. Every macro here
   runs with `-noexit` and a last macro that disconnects, which avoids both.
 - **Licences.** `starccm_server_start` with `licence` set to `power` or `default` uses a licence, and keeps it until
   `starccm_server_stop`. `starccm_session_info`, `starccm_run_macro` and `starccm_image` start a batch client that
-  connects to a server already running.
-- **Only its own servers are closed.** `starccm_server_stop` never touches the ones you opened. It refuses if the
-  output of the last macro did not end with a save or a window on the same computer is connected, unless
-  `discard_changes=True`. STAR-CCM+ 2502 marks a simulation as modified as soon as a client connects, so it cannot
-  tell about changes made after that save without printing anything, or from a window that has already disconnected.
+  connects to a server already running. In the output of the 43 batch clients checked with 2502, the word
+  "licence" or "license" does not appear.
+- **Only its own servers are closed.** `starccm_server_stop` never touches the ones you opened. Each job has a small
+  process that watches it; if that one dies, the server is still recognised by its process id and start time, and
+  can be closed. Unless `discard_changes=True`, the tool refuses in two cases: a window or a macro on the same
+  computer is connected, or, on a server that is not read-only, the output of the last macro did not end with a
+  save. STAR-CCM+ 2502 marks a simulation as modified as soon as a client connects, so the tool cannot tell about
+  changes made after that save without printing anything, or from a window that has already disconnected.
 - The MCP server makes no network connections of its own. What a macro does once it runs is up to the macro.
 
 ## How the `.sim` reader works

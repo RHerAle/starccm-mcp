@@ -6,13 +6,15 @@
 import asyncio
 import json
 import os
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 import pytest
 
-from starccm_mcp import jobs, server, session
+from starccm_mcp import jobs, runner, server, session
 
 KEY = "Qw3rTy7UiOp9AsDfGh2JkL"
 FAKE = f'''
@@ -40,6 +42,9 @@ for m in args[args.index("-batch") + 1].split(","):
         time.sleep(0.1)
     if "FAIL" in src:
         code = 1
+    if "ANNOUNCE" in src:
+        print("Server::start -host PC:50000", flush=True)
+        time.sleep(1)
     if "StarccmMcpImage" in m:
         pathlib.Path(json.loads(re.search(r'new File\\((".*?")\\)', src).group(1))).write_bytes(b"\\x89PNG fake")
     if "StarccmMcpStop" in m:
@@ -82,6 +87,19 @@ def home(tmp_path, monkeypatch):
         asyncio.run(jobs.wait(j["job_id"], 10))
 
 
+def kill_runner(job_id):
+    """Only the process that watches the job, not the command."""
+    if os.name != "nt":
+        pytest.skip("the tools are only for Windows")
+    find = (f"(Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | Where-Object {{ $_.CommandLine -like "
+            f"'*runner.py*{job_id}*' }}).ProcessId")
+    pids = subprocess.run(["powershell", "-NoProfile", "-Command", find], stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True).stdout.split()
+    assert pids
+    for pid in pids:
+        subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True)
+
+
 def open_sim(home, name, licence="readonly"):
     """Starts a fake server on home/<name>.sim and tells the fake client which one is open."""
     sim = home / f"{name}.sim"
@@ -120,11 +138,12 @@ def test_expected_sim_is_checked_on_the_server(home):
         run("does not compile")
 
 
-def test_background_job_tells_that_the_macro_did_not_run(home):
+@pytest.mark.parametrize("name, hint", [("tail", "The macro did not run"), ("does not compile", "may have run")])
+def test_background_job_tells_about_expected_sim(home, name, hint):
     async def flow():
-        res = await server.starccm_run_macro(47827, source=MACRO % "", expected_sim="tail", background=True)
+        res = await server.starccm_run_macro(47827, source=MACRO % "", expected_sim=name, background=True)
         return json.loads(await server.starccm_job_status(json.loads(res)["job_id"], wait_s=20))
-    assert "The macro did not run" in asyncio.run(flow())["hint"]
+    assert hint in asyncio.run(flow())["hint"]
 
 
 def test_relative_macro_path(home, monkeypatch):
@@ -149,6 +168,10 @@ def test_log_is_masked_across_lines(home):
     d = jobs.folder(asyncio.run(jobs.run_macro(47827, MACRO % "", 20))["job_id"])
     (d / "log.txt").write_text("License server:\nlic.example.org\n")
     assert "lic.example.org" not in jobs.log_text(d.name)
+    (d / "log.txt").write_text("License server:\nMCP|guard|ok\nlicense:\nSaving: C:/a.sim... complete\n")
+    assert not jobs.guard_problem({**jobs.status(d.name), "expected_sim": "wing"})
+    (d / "job.json").write_text(json.dumps({**json.loads((d / "job.json").read_text()), "server": "srv"}))
+    assert jobs.unsaved_macro({"job_id": "srv", "port": 47827}) is None
     (d / "log.txt").write_text("")
     (d / "runner_error.txt").write_text(f"-podkey {KEY}")
     assert KEY not in jobs.log_text(d.name)
@@ -171,6 +194,114 @@ def test_job_without_heartbeat_is_lost(home):
     (d / "result.json").unlink()
     os.utime(d / "alive", (time.time() - 60,) * 2)
     assert jobs.status(job)["state"] == "lost"
+    other = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    (d / "pid").write_text(f"{other.pid} 1000000000.0")  # Windows gave the id to another process
+    state = jobs.status(job)["state"]
+    other.kill()
+    assert state == "lost"
+    for text in ("", "12", "x y", f"{2**40} 1.0", "-1 None"):
+        (d / "pid").write_text(text)
+        assert jobs.status(job)["state"] == "lost"
+
+
+def test_listing_is_newest_first_whatever_the_folder_names(home):
+    for name, started in (("20261216-190000-aaaaa", 1000), ("20261216-180800-bbbbb", 2000)):
+        d = jobs.paths.jobs_dir() / name
+        d.mkdir()
+        (d / "job.json").write_text(json.dumps({"kind": "macro", "started": started, "command": [], "port": 47827}))
+    assert [j["job_id"][-5:] for j in jobs.listing()] == ["bbbbb", "aaaaa"]
+
+
+def test_an_unwatched_macro_can_be_cancelled(home, monkeypatch):
+    monkeypatch.setattr(jobs, "LOST_AFTER_S", 1)
+    job = jobs.start_macro(47827, MACRO % "SLEEP")
+    asyncio.run(jobs.wait(job, 20, ready=lambda: "Playing macro" in jobs.log_text(job)))
+    kill_runner(job)
+    time.sleep(1.5)
+    assert jobs.status(job)["state"] == "running" and jobs.status(job)["unwatched"]
+    jobs.cancel(job)
+    assert asyncio.run(jobs.wait(job, 10))["state"] == "lost"
+
+
+def test_a_job_can_be_cancelled_right_after_its_runner_dies(home):
+    """Before the lack of reports shows that it died."""
+    job = jobs.start_macro(47827, MACRO % "SLEEP")
+    asyncio.run(jobs.wait(job, 20, ready=lambda: "Playing macro" in jobs.log_text(job)))
+    kill_runner(job)
+    assert jobs.command_pid(jobs.folder(job))
+    jobs.cancel(job)
+    time.sleep(1)
+    assert jobs.command_pid(jobs.folder(job)) is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="start times are read only on Windows")
+def test_the_runner_tries_again_to_read_the_start_time(home, monkeypatch):
+    d = jobs.new_folder()
+    (d / "job.json").write_text(json.dumps({"kind": "macro", "started": time.time(), "port": 47827,
+                                            "command": [sys.executable, "-c", "import time; time.sleep(2)"]}))
+    answers = iter([None, 12.5])
+    monkeypatch.setattr(runner, "process_started", lambda pid: next(answers))
+    runner.main(str(d))
+    assert (d / "pid").read_text().endswith(" 12.5")
+
+
+# ---- cleaning ----------------------------------------------------------------------------------------
+def age(job_id, days):
+    d = jobs.paths.jobs_dir() / job_id
+    for f in [*d.iterdir(), d]:
+        os.utime(f, (time.time() - days * 86400,) * 2)
+
+
+def test_clean_deletes_old_jobs_and_keeps_the_rest(home):
+    run = lambda: asyncio.run(jobs.run_macro(47827, MACRO % "", 20))["job_id"]
+    old, recent, with_file = run(), run(), run()
+    (jobs.folder(with_file) / "results.csv").write_text("written by the macro")
+    image = jobs.new_folder()
+    (image / "image.png").write_bytes(b"x")
+    (jobs.paths.jobs_dir() / "mine").mkdir()
+    for j in (old, with_file, image.name, "mine"):
+        age(j, 40)
+    res = json.loads(asyncio.run(server.starccm_job_clean()))
+    left = {d.name for d in jobs.paths.jobs_dir().iterdir()}
+    assert res["deleted"] == 2 and left == {recent, with_file, "mine"}
+    assert res["kept"]["recent"] == 1 and with_file in res["kept"]["with_other_files"][0]
+    jobs.new_folder()  # a job being prepared
+    assert jobs.clean(0)["deleted"] == 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="an open file can be deleted elsewhere")
+def test_clean_can_try_again_a_folder_with_a_file_in_use(home):
+    job = asyncio.run(jobs.run_macro(47827, MACRO % "", 20))["job_id"]
+    age(job, 40)
+    with (jobs.folder(job) / "log.txt").open():
+        assert len(jobs.clean(30)["kept"]["could_not_delete"]) == 1
+        assert [j["job_id"] for j in jobs.listing()] == [job]
+    assert jobs.clean(30)["deleted"] == 1
+
+
+def test_clean_goes_on_when_a_folder_disappears(home, monkeypatch):
+    """Another session can clean at the same time."""
+    for _ in range(2):
+        age(asyncio.run(jobs.run_macro(47827, MACRO % "", 20))["job_id"], 40)
+    unlink, gone = Path.unlink, []
+
+    def vanish(f, *args, **kw):
+        if not gone:
+            gone.append(f.parent)
+            shutil.rmtree(f.parent)
+        unlink(f, *args, **kw)
+
+    monkeypatch.setattr(Path, "unlink", vanish)
+    res = jobs.clean(30)
+    assert res["deleted"] == 1 and res["kept"]["could_not_delete"] == [str(gone[0])]
+
+
+def test_clean_keeps_what_the_stop_check_reads(home):
+    _, st = open_sim(home, "wing", "power")
+    macro = asyncio.run(jobs.run_macro(st["port"], MACRO % "", 20))["job_id"]
+    age(macro, 40)
+    assert jobs.clean(30)["deleted"] == 0
+    assert not asyncio.run(jobs.stop_server(st["port"], False))["stopped"]
 
 
 @pytest.mark.parametrize("job_id", ["", "..", "../x", "nope", "a/b"])
@@ -184,6 +315,7 @@ def test_image_reaches_the_client(home):
     res = asyncio.run(server.mcp.call_tool("starccm_image", {"port": 47827, "name": "Scalar Scene 1"}))
     kinds = [c.type for c in getattr(res, "content", res)]
     assert kinds == ["text", "image"]
+    assert (jobs.folder(jobs.listing()[0]["job_id"]) / "image.png").is_file() and len(jobs.listing()) == 1
 
 
 # ---- servers -----------------------------------------------------------------------------------------
@@ -212,31 +344,22 @@ def test_servers_started_together_ask_for_different_ports(home):
     assert len({st["port"] for st in asyncio.run(flow())}) == 3
 
 
-@pytest.mark.skipif(os.name != "nt", reason="sessions are only listed on Windows")
-@pytest.mark.parametrize("started, ours", [("12:00:05", True), ("11:59:00", False), ("12:30:00", False)])
-def test_a_server_whose_runner_died_is_still_ours(home, monkeypatch, started, ours):
-    t = time.mktime(time.strptime("2026-01-10T12:00:00", "%Y-%m-%dT%H:%M:%S"))
-    d = jobs.new_folder()
-    (d / "job.json").write_text(json.dumps({"kind": "server", "started": t, "command": [], "port": 47900}))
-    (d / "port").write_text("47900")
-    os.utime(d / "port", (t + 40,) * 2)
-    monkeypatch.setattr(session, "list_sessions", lambda: [{"port": 47900, "started": "2026-01-10T" + started}])
-    assert jobs.status(d.name)["state"] == "lost" and bool(jobs.own_server(47900)) == ours
+@pytest.mark.parametrize("name", ["wing", "slow"])
+def test_a_server_whose_runner_died_can_be_closed(home, monkeypatch, name):
+    """Also when it died before the server announced its port (slow)."""
+    monkeypatch.setattr(jobs, "LOST_AFTER_S", 1)
+    sim, st = open_sim(home, name, "power")
+    kill_runner(st["job_id"])
+    time.sleep(1.5)
+    assert jobs.own_server(st["port"])["unwatched"]
+    res = asyncio.run(jobs.stop_server(st["port"], False))
+    assert res["stopped"] and jobs.command_pid(jobs.folder(st["job_id"])) is None
+    assert Path(f"{sim}.stop").exists() == (name == "wing")  # a macro closes it only if its port is known
 
 
-@pytest.mark.skipif(os.name != "nt", reason="sessions are only listed on Windows")
-def test_a_server_whose_runner_died_can_be_closed(home, monkeypatch):
-    """The server takes a while to disappear after the macro that closes it."""
-    d = jobs.new_folder()
-    (d / "job.json").write_text(json.dumps({"kind": "server", "started": time.time() - 100, "command": [], "port": 47900,
-                                            "licence": "readonly"}))
-    (d / "port").write_text("47900")
-    os.utime(d / "port", (time.time() - 60,) * 2)
-    (home / "ccm" / "star" / "bin" / "open_sim").write_text(str(home / "wing"))
-    there = [{"port": 47900, "started": jobs._iso(time.time() - 90)}]
-    asked = []
-    monkeypatch.setattr(session, "list_sessions", lambda: asked.append(1) or (there if len(asked) < 5 else []))
-    assert asyncio.run(jobs.stop_server(47900, False))["stopped"] and (home / "wing.stop").exists()
+def test_the_log_line_of_a_server_means_nothing_in_a_macro(home):
+    job = asyncio.run(jobs.run_macro(47827, MACRO % "ANNOUNCE", 20))["job_id"]
+    assert jobs.status(job)["port"] == 47827 and "Server::start" in jobs._log(job)
 
 
 def test_another_server_on_the_port_of_one_that_loads(home, monkeypatch):

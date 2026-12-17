@@ -27,15 +27,19 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from . import paths, session
 from .masking import mask
-from .runner import NO_WINDOW, write
+from .runner import NO_WINDOW, kill_tree, process_started, write
 
 LOST_AFTER_S = 15
 LICENCE_ARGS = {"readonly": ["-readonly"], "power": ["-power"], "default": []}
 _LAUNCH = threading.Lock()  # from choosing a port to writing it in job.json
+# Names that this package and its runner write in a job folder, besides macros (*.java).
+OUR_FILES = {"job.json", "log.txt", "runner_error.txt", "alive", "pid", "port", "cancel", "result.json", "image.png",
+             "job.tmp", "pid.tmp", "port.tmp", "result.tmp"}
 
 
 def folder(job_id: str) -> Path:
@@ -46,7 +50,7 @@ def folder(job_id: str) -> Path:
 
 
 def new_folder() -> Path:
-    """Its name is the job id; ids sort by creation time (UTC, so daylight saving does not reorder them)."""
+    """Its name is the job id, with the time in UTC."""
     now = time.time()
     d = paths.jobs_dir() / (time.strftime("%Y%m%d-%H%M%S", time.gmtime(now))
                             + f"-{int(now * 1000) % 1000:03d}{secrets.token_hex(1)}")
@@ -59,8 +63,8 @@ def start(d: Path, kind: str, args: list[str], **info) -> str:
     job = {"kind": kind, "started": time.time(), "command": [str(paths.batch_launcher()), *args], **info}
     bad = next((a for a in job["command"] if re.search(r'[%"\r\n]', a)), None) if os.name == "nt" else None
     if bad:
-        raise ValueError(f"Paths with a % or a quote are not supported, because cmd.exe expands %NAME%: {bad}. Rename it "
-                         "or use a copy.")
+        raise ValueError("Paths with %, quotes or line breaks are not supported, because cmd.exe gives them a meaning of "
+                         f"its own: {bad}. Rename it or use a copy.")
     write(d / "job.json", json.dumps(job, indent=1))
     cmd = [sys.executable, str(Path(__file__).with_name("runner.py")), str(d)]
     with (d / "runner_error.txt").open("wb") as err:
@@ -79,12 +83,23 @@ def _iso(t: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t))
 
 
+def command_pid(d: Path) -> int | None:
+    """Process id of a job's command, if it is still running. Windows can give the id to another process once ours has
+    ended, so the start time has to match too."""
+    try:
+        pid, started = (d / "pid").read_text().split()
+        return int(pid) if process_started(int(pid)) == float(started) else None
+    except (OSError, ValueError):
+        return None
+
+
 def status(job_id: str) -> dict:
-    """`ready` is when a server announced its port; until then `port` is the one it was asked to use."""
+    """`ready` is when a server announced its port; until then `port` is the one it was asked to use. `unwatched` means
+    that the runner stopped reporting but the command goes on: it can still be killed."""
     d = folder(job_id)
     job = json.loads((d / "job.json").read_text(encoding="utf-8"))
     out = {"job_id": job_id, **{k: v for k, v in job.items() if k not in ("command", "started")},
-           "started": _iso(job["started"])}
+           "started": _iso(job["started"]), "log": str(d / "log.txt")}
     port = d / "port"
     if port.exists():
         out.update(port=int(port.read_text()), ready=_iso(port.stat().st_mtime))
@@ -96,30 +111,82 @@ def status(job_id: str) -> dict:
     else:
         alive = d / "alive"
         silent = time.time() - (alive.stat().st_mtime if alive.exists() else job["started"])
-        out.update(state="running" if silent < LOST_AFTER_S else "lost", elapsed_s=round(time.time() - job["started"]))
+        out.update(state="running", elapsed_s=round(time.time() - job["started"]))
+        if silent >= LOST_AFTER_S:
+            out.update({"unwatched": True} if command_pid(d) else {"state": "lost"})
     return out
 
 
-def log_text(job_id: str) -> str:
-    """Output so far. The runner masked it line by line; masking it again as a whole catches what spans lines."""
+def _log(job_id: str) -> str:
+    """Output so far, as the runner wrote it: each line masked."""
     d = folder(job_id)
     log = d / "log.txt"
     text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
-    return mask(text or (d / "runner_error.txt").read_text(encoding="utf-8", errors="replace"))
+    return text or (d / "runner_error.txt").read_text(encoding="utf-8", errors="replace")
+
+
+def log_text(job_id: str) -> str:
+    """Output so far, to return to the client. Masking it again as a whole catches what spans lines. It can also hide
+    the start of a line that follows one ending in `license:`, so the checks in this module read _log."""
+    return mask(_log(job_id))
 
 
 def listing(kind: str | None = None, running: bool = False) -> list[dict]:
-    out = []
-    for p in sorted(paths.jobs_dir().glob("*/job.json"), reverse=True):
+    """Newest first."""
+    found = []
+    for p in paths.jobs_dir().glob("*/job.json"):
         try:
-            out.append(status(p.parent.name))
-        except (ValueError, KeyError, OSError):
+            found.append((json.loads(p.read_text(encoding="utf-8"))["started"], p.parent.name, status(p.parent.name)))
+        except (ValueError, KeyError, TypeError, OSError):
             pass  # not one of our folders
-    return [j for j in out if (not kind or j["kind"] == kind) and (not running or j["state"] == "running")]
+    found.sort(key=lambda f: f[:2], reverse=True)
+    return [j for _, _, j in found if (not kind or j["kind"] == kind) and (not running or j["state"] == "running")]
 
 
 def cancel(job_id: str) -> None:
-    (folder(job_id) / "cancel").touch()
+    """Asks the runner to kill the command, and kills it here if the runner does not (it may have died)."""
+    d = folder(job_id)
+    (d / "cancel").touch()
+    end = time.monotonic() + 5
+    while (pid := command_pid(d)) and time.monotonic() < end:
+        time.sleep(0.2)
+    if pid:
+        kill_tree(pid)
+
+
+def clean(older_than_days: float) -> dict:
+    """Deletes the folders of jobs that ended. It keeps the macros of an open server, because stop_server reads
+    whether the last one saved, and any folder with a file that is not ours, such as one written by a macro."""
+    jobs = {j["job_id"]: j for j in listing()}
+    is_open = {i for i, j in jobs.items() if j["state"] == "running"}
+    limit = time.time() - max(older_than_days * 86400, 3600)  # a folder without job.json may be a job being prepared
+    out: dict = {"deleted": 0, "freed_mb": 0.0, "kept": {"running_or_of_an_open_server": 0, "recent": 0,
+                                                         "with_other_files": [], "could_not_delete": []}}
+    for d in paths.jobs_dir().iterdir():
+        if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{4,5}", d.name) or d.is_symlink() or not d.is_dir():
+            continue
+        files = list(d.iterdir())
+        if d.name in is_open or jobs.get(d.name, {}).get("server") in is_open:
+            out["kept"]["running_or_of_an_open_server"] += 1
+        elif max([d.stat().st_mtime, *(f.stat().st_mtime for f in files)]) > limit:
+            out["kept"]["recent"] += 1
+        elif any(not f.is_file() or (f.name not in OUR_FILES and f.suffix != ".java") for f in files):
+            out["kept"]["with_other_files"].append(str(d))
+        else:
+            size, used = sum(f.stat().st_size for f in files), d.stat().st_mtime
+            try:
+                for f in sorted(files, key=lambda f: f.name == "job.json"):  # last, so that a failure leaves a job
+                    f.unlink()
+                d.rmdir()
+            except OSError:
+                with suppress(OSError):  # it may be gone
+                    os.utime(d, (used, used))  # still old, so the next call tries again
+                out["kept"]["could_not_delete"].append(str(d))
+                continue
+            out["deleted"] += 1
+            out["freed_mb"] += size / 1e6
+    out["freed_mb"] = round(out["freed_mb"], 2)
+    return out
 
 
 async def wait(job_id: str, timeout_s: float, ready=lambda: False) -> dict:
@@ -132,9 +199,11 @@ async def wait(job_id: str, timeout_s: float, ready=lambda: False) -> dict:
 
 
 # ---- macros ------------------------------------------------------------------------------------------
-def start_macro(port: int, macro: str | Path, expected_sim: str | None = None, builtin: bool = False) -> str:
-    """Runs a macro (Java source, or the path of a .java file) on localhost:<port> as a background job."""
-    d = new_folder()
+def start_macro(port: int, macro: str | Path, expected_sim: str | None = None, builtin: bool = False,
+                d: Path | None = None) -> str:
+    """Runs a macro (Java source, or the path of a .java file) on localhost:<port> as a background job, in a folder
+    from new_folder."""
+    d = d or new_folder()
     target = macro if isinstance(macro, Path) else session.write_macro(macro, d)
     chain = [target, session.write_macro(session.DETACH_MACRO, d)]
     if expected_sim:
@@ -148,34 +217,35 @@ def start_macro(port: int, macro: str | Path, expected_sim: str | None = None, b
                  server=server and server["job_id"])
 
 
-def guard_problem(job: dict, text: str) -> str:
-    """What to tell about expected_sim, given a job's status and its output. Empty if there is nothing to tell."""
+def guard_problem(job: dict) -> str:
+    """What to tell about expected_sim, given a job's status. Empty if there is nothing to tell."""
     if not job.get("expected_sim"):
         return ""
+    text = _log(job["job_id"])
     if other := re.search(r"^MCP\|guard\|other\|(.*)$", text, re.M):
-        return (f"port {job['port']} has '{other.group(1)}' open, not '{job['expected_sim']}'. The macro did not run.")
+        return mask(f"port {job['port']} has '{other.group(1)}' open, not '{job['expected_sim']}'. The macro did not run.")
     if job["state"] != "running" and not re.search(r"^MCP\|guard\|ok$", text, re.M):
         return "the check of expected_sim did not finish, so the macro may have run on another simulation. See the output."
     return ""
 
 
 async def run_macro(port: int, macro: str | Path, timeout_s: float, expected_sim: str | None = None,
-                    builtin: bool = False) -> dict:
+                    builtin: bool = False, d: Path | None = None) -> dict:
     """Same, waiting for the end; on timeout only the batch client is killed."""
-    job_id = await asyncio.to_thread(start_macro, port, macro, expected_sim, builtin)
+    job_id = await asyncio.to_thread(start_macro, port, macro, expected_sim, builtin, d)
     st = await wait(job_id, timeout_s)
     timed_out = st["state"] == "running"
     if timed_out:
-        cancel(job_id)
+        await asyncio.to_thread(cancel, job_id)
         st = await wait(job_id, 20)
-    text = await asyncio.to_thread(log_text, job_id)
-    return {"job_id": job_id, "exit_code": st.get("exit_code"), "timed_out": timed_out, "output": text,
-            "guard_problem": guard_problem(st, text)}
+    return {"job_id": job_id, "exit_code": st.get("exit_code"), "timed_out": timed_out,
+            "output": await asyncio.to_thread(log_text, job_id),
+            "guard_problem": await asyncio.to_thread(guard_problem, st)}
 
 
 # ---- servers without a GUI ----------------------------------------------------------------------------
 def free_port() -> int:
-    ours = {j["port"] for j in listing("server", running=True)}  # one that is loading may not listen yet
+    ours = {j["port"] for j in listing("server", running=True)}  # also those that have not announced their port yet
     for port in session.PORT_RANGE:
         if port in ours:
             continue
@@ -221,17 +291,10 @@ def licence_hint(text: str) -> str:
     return ""
 
 
-def own_server(port: int, sessions: list[dict] | None = None) -> dict | None:
-    """The job of the server on a port, if it was opened here: one that is ready, else one still loading, else one
-    whose runner died (lost) while the server itself goes on."""
-    jobs = [j for j in listing("server") if j["port"] == port]
-    running = sorted((j for j in jobs if j["state"] == "running"), key=lambda j: "ready" not in j)
-    lost = [j for j in jobs if j["state"] == "lost" and "ready" in j]
-    if running or not lost or os.name != "nt":
-        return running[0] if running else None
-    # Our server held the port when it announced it, so a process that started later is another server.
-    started = next((s["started"] for s in (sessions or session.list_sessions()) if s["port"] == port), "")
-    return next((j for j in lost if j["started"] <= started <= j["ready"]), None)
+def own_server(port: int) -> dict | None:
+    """The job of the server on a port, if it was opened here: one that announced that port, else one asked to use it."""
+    ours = [j for j in listing("server", running=True) if j["port"] == port]
+    return min(ours, key=lambda j: "ready" not in j, default=None)
 
 
 def saved_last(text: str) -> bool:
@@ -251,7 +314,7 @@ def unsaved_macro(server: dict) -> str | None:
     The ports differ if the macro ran while the server was loading, on another one that held the port it asked for."""
     last = next((j["job_id"] for j in listing("macro") if j.get("server") == server["job_id"]
                  and j["port"] == server["port"] and not j.get("builtin")), None)
-    return last if last and not saved_last(log_text(last)) else None
+    return last if last and not saved_last(_log(last)) else None
 
 
 async def stop_server(port: int, discard_changes: bool) -> dict:
@@ -267,19 +330,13 @@ async def stop_server(port: int, discard_changes: bool) -> dict:
                                                 "(saveState, new path), or call again with discard_changes=True if "
                                                 "there is nothing to keep or the user agrees."}
     if "ready" not in job:  # it did not announce its port, so a macro could reach another server
-        cancel(job_id)
-        return {"stopped": (await wait(job_id, 30))["state"] != "running", "how": "cancelled while loading"}
+        await asyncio.to_thread(cancel, job_id)
+        return {"stopped": (await wait(job_id, 30))["state"] != "running", "how": "killed before it announced its port"}
     res = await run_macro(port, session.STOP_MACRO, 120, builtin=True)
-    if job["state"] == "lost":  # no runner to tell when it ends, nor to kill it
-        end = time.monotonic() + 30
-        while (left := await asyncio.to_thread(own_server, port)) and time.monotonic() < end:
-            await asyncio.sleep(0.5)
-        return {"stopped": not left, "how": "closed" if not left else "it did not answer: the user has to end it from "
-                "the Task Manager (server_pid in starccm_session_list)", "macro_job": res["job_id"]}
     st = await wait(job_id, 60)
     how = "closed"
     if st["state"] == "running" and discard_changes:
-        cancel(job_id)
+        await asyncio.to_thread(cancel, job_id)
         st, how = await wait(job_id, 30), "killed: it did not answer"
     stopped = st["state"] != "running"
     return {"stopped": stopped, "how": how if stopped else "it did not answer", "macro_job": res["job_id"]}
