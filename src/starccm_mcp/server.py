@@ -32,7 +32,7 @@ mcp = MCPServer("starccm_mcp", instructions=(
     "starccm_run_macro and starccm_image act on a running simulation, with or without a GUI. starccm_server_start "
     "opens a .sim without a GUI, so no screen control is needed; ask the user before opening one with a licence. "
     "Before any macro: run starccm_session_info, check every API call with starccm_api_lookup, and ask the user "
-    "before setting allow_risky. For anything longer than a few minutes use background=True and starccm_job_status."))
+    "before setting allow_risky. starccm_session_reports gives the values of the reports, so that needs no macro. For anything longer than a few minutes use background=True and starccm_job_status."))
 
 
 def _ro(title: str) -> ToolAnnotations:
@@ -366,6 +366,38 @@ async def starccm_session_info(
             raise ToolError(_json({"error": "the info macro did not finish", "timed_out": res["timed_out"],
                                    "errors": trimmed["errors"], "output_tail": trimmed["output"]}))
         return _json(info)
+    except Exception as e:
+        raise ToolError(_error(e)) from e
+
+
+@mcp.tool(name="starccm_session_reports", annotations=_ro("Values of the reports"))
+async def starccm_session_reports(
+    port: Annotated[int, Field(description="Server port from starccm_session_list", ge=1024, le=65535)],
+    names: Annotated[list[str] | None, Field(description="Only these reports (case-insensitive). Omit for all; a report "
+                                                         "over a large mesh can take long")] = None,
+    timeout_s: Annotated[int, Field(ge=30, le=1800)] = 300,
+) -> str:
+    """Values of the reports of a running simulation, in the units of each report, without writing a macro.
+
+    `value` is the report computed now. STAR-CCM+ refuses to compute reports on a read-only server: there it is null
+    and `monitors` has the answer, because each monitor of the report keeps its samples. `last_value` is the last one,
+    taken at `last_iteration`; a monitor that does not update every iteration can be behind `iteration`. A normalized
+    monitor gives `last_normalized` instead, which is not the value of the report.
+    """
+    try:
+        await _check_port(port)
+        res = await jobs.run_macro(port, session.reports_macro(names or []), timeout_s, builtin=True)
+        trimmed = session.trim_output(res["output"], 4000)
+        out = session.parse_reports(trimmed["tagged_lines"])
+        if out.pop("done", None) != "ok":
+            raise ToolError(_json({"error": "the reports macro did not finish", "timed_out": res["timed_out"], **out,
+                                   "errors": trimmed["errors"], "output_tail": trimmed["output"]}))
+        others = out.pop("others")
+        found = {r["name"].lower() for r in out["reports"]}
+        missing = [n for n in names or [] if n.lower() not in found]
+        if missing:
+            out["not_found"] = {"names": missing, "other_reports": others}
+        return _json(out)
     except Exception as e:
         raise ToolError(_error(e)) from e
 
