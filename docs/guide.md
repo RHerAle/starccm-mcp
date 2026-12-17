@@ -154,17 +154,18 @@ find out what a teammate touched, or to know what separates a case that converge
  "not_shown": {"results and run state": 108, "scenes, plots and views": 39}}
 ```
 
-- **`changed`**: somebody set another value. Of a list of objects, only those that differ.
+- **`changed`**: somebody set another value. Of a list of names, only those that differ.
 - **`recalculated`**: the expression and the units are the same and the value is not, because something it depends on
   changed or because one of the files did not evaluate it again. Here the inlet follows the parameter.
 - **`only_in_a`, `only_in_b`**: objects that the other file does not have.
 - **`not_shown`**: differences left out, counted by reason: results, scenes, the mesh itself, internal numbering and
   others. With `pattern`, it only counts those that match.
-- **`unreadable_records`** only appears if some object could not be read, and its differences are then unknown. It did not
-  happen in the 122 files checked.
+- **`unreadable_records`** only appears if some object of either file could not be read, and its differences are then
+  unknown. It did not happen in the 122 files checked.
 
-Objects without a name of their own are compared inside the one that uses them, two levels deep. In the 15 files checked,
-what is deeper is names of CAD faces and stored results.
+Objects that hang from no other one are compared inside the one that uses them, two levels deep. In them, run state and
+numbering are not counted in `not_shown` and only come with `show_all`. In the 15 files checked, what is deeper is mostly
+names of CAD faces and stored results.
 
 Objects are paired by name. If one was renamed, it appears in both `only_in` lists and its settings are not compared.
 Files saved by different versions of STAR-CCM+ can be compared, but then the `only_in` lists also have the objects that only
