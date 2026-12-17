@@ -138,6 +138,21 @@ def test_a_field_called_value_is_not_a_quantity(tmp_path):
     assert rows(compare.compare(a, b)) == [("RegionManager > Air > wall", "value", {"k": 1}, {"k": 2})]
 
 
+@pytest.mark.parametrize("swap", [False, True])
+def test_a_quantity_against_a_field_called_value(tmp_path, swap):
+    other = (14, "'Definition': '${Speed}', 'Value': 50.0, 'Units': 5L", "'value': {'definition': '${Speed}', 'k': 1}")
+    pair = [sim(tmp_path, "a"), sim(tmp_path, "b", other)]
+    out = compare.compare(*(pair[::-1] if swap else pair), show_all=True)
+    assert out["recalculated"] == [] and "value" in {r["setting"] for r in out["changed"]}
+
+
+@pytest.mark.parametrize("field", ["Foo", "value"])
+def test_a_key_that_only_one_version_writes(tmp_path, field):
+    a = sim(tmp_path, "a", (11, "'FaceCount': 40L", f"'{field}': {{'k': 1}}"))
+    b = sim(tmp_path, "b", (11, "'FaceCount': 40L", f"'{field}': {{'k': 1, 'new': 7}}"), version=VERSION.replace("2502", "2510"))
+    assert rows(compare.compare(a, b)) == []
+
+
 def test_an_object_under_one_without_parent_is_compared_where_it_is_used(tmp_path):
     extra = ["{'ClassName': 'star.common.Outer', 'Inner': 26L}", "{'ClassName': 'star.common.Inner', 'Parent': 25L, 'Limit': 1}"]
     use = (17, "'Seniority': 4", "'Extra': 25L")

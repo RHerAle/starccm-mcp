@@ -5,9 +5,9 @@
 """Compares the setup of two .sim files.
 
 Objects are paired by their path: the names from the simulation down to the object, following `Parent`. Siblings with
-the same name are numbered in file order. An object without a chain of parents has no path: it is compared as part of
-the objects that point at it, two levels deep and without its run state and numbering. The links of a record with its
-tables (_LINKS) are skipped.
+the same name are numbered in file order. An object whose chain of parents does not reach the simulation has no path:
+it is compared as part of the objects that point at it, two levels deep and without its run state and numbering. The
+links of a record with its tables (_LINKS) are skipped.
 
 Differences that are not setup (results, scenes, numbering) are counted by reason in `not_shown`. The reasons were
 chosen by looking at pairs of files saved by 2502 whose changes were known, and at two pairs saved by different versions
@@ -213,7 +213,7 @@ def compare(sim_a: SimFile, sim_b: SimFile, pattern: str | None = None, show_all
         cls, label = sim_a.cls(ra), a.label(path)
         for k in (*x, *(k for k in y if k not in x)):
             va, vb = x.get(k), y.get(k)
-            if other_version and k != "value" and isinstance(va, dict) and isinstance(vb, dict):
+            if other_version and "class" in x and "class" in y and isinstance(va, dict) and isinstance(vb, dict):
                 va, vb = {f: v for f, v in va.items() if f in vb}, {f: v for f, v in vb.items() if f in va}
             if _same(va, vb):
                 continue
