@@ -207,9 +207,10 @@ Only the object state is parsed, never the mesh or the solution arrays. On the a
   with 2021.1.1, 2210 and 2510. Other versions are untested; reports are welcome.
 - `starccm_sim_compare` was checked on pairs of files saved by 2502 whose differences were known. Between files of
   different versions (2210 and 2502, 2502 and 2510) it works, but it also lists what only one of the versions writes.
-- `starccm_session_reports` was checked on a read-only server: the last values of 23 monitored reports equal the ones that
-  STAR-CCM+ had computed with a licence. Computing them at that moment, which needs a licence, is only tested with a
-  simulated server.
+- `starccm_session_reports` was checked with a licence on one converged simulation: its 42 reports, 19 of them without a
+  monitor, equal the ones that a macro had recorded when it was solved. On a read-only server, the last values of 23
+  monitored reports were also equal. While the solver was iterating, STAR-CCM+ refused the request because the server was
+  busy, and the tool returned that error: ask again when it stops.
 - Solution fields stored in the `.sim`, such as density on a boundary, are not exposed yet.
 - An expression's stored value is the last one STAR-CCM+ evaluated; the definition is always current.
 - The session list reads the open simulation from the GUI window title, and a window with several simulations
