@@ -60,6 +60,15 @@ def _row(tokens: list[str], columns: list[str]) -> dict | None:
     return dict(zip(columns, [int(tokens[0])] + values))
 
 
+def _columns(header: str, row: str) -> list[str] | None:
+    """Column names by position: each value ends where its name ends. Splitting the header at wide gaps fails,
+    because a long name has only one space before it. None if the two lines are not aligned."""
+    ends = [m.end() for m in re.finditer(r"\S+", row)]
+    if not ends or len(header.rstrip()) != ends[-1] or any(header[e - 1] == " " or header[e:e + 1].strip() for e in ends):
+        return None
+    return [header[a:b].strip() for a, b in zip([0, *ends], ends)]
+
+
 def summarize(text: str, last_rows: int = 10) -> dict:
     """Iteration table (columns, first and last rows), grouped solver events and the last lines of text.
 
@@ -67,6 +76,7 @@ def summarize(text: str, last_rows: int = 10) -> dict:
     """
     text = mask(text)  # mask first: nothing below can return an unmasked fragment
     columns: list[str] = []
+    header = ""  # until the first row under it
     rows: list[dict] = []
     tables = 0
     events: dict[str, dict] = {}
@@ -75,8 +85,11 @@ def summarize(text: str, last_rows: int = 10) -> dict:
     for line in text.splitlines():
         if _HEADER.match(line):
             tables += 1
-            columns = re.split(r"\s{2,}", line.strip())
+            header, columns = line, re.split(r"\s{2,}", line.strip())
             continue
+        if header and line.split()[:1] and line.split()[0].isdigit():
+            columns = _columns(header, line) or columns
+            header = ""
         r = _row(line.split(), columns) if columns else None
         if r is not None:
             iteration = r[columns[0]]

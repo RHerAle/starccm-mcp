@@ -31,6 +31,21 @@ def test_iteration_table():
     assert "warning" in kinds
 
 
+def test_long_monitor_names_keep_their_column():
+    """A name of 18 characters has one space before it (as printed by 2502), or a monitor name with two spaces."""
+    s = logs.summarize("     Iteration     Continuity        Lift (N) Wing Lift Report 2      a  b\n"
+                       "           100   1.000000e-03    2.500000e+03       3.000000e-02   1.0e+00\n"
+                       "Reversed flow on  12 faces on Fluid: outlet\n"
+                       "           101   2.000000e-03    2.600000e+03       4.000000e-02   1.0e+00\n")
+    assert s["columns"] == ["Iteration", "Continuity", "Lift (N)", "Wing Lift Report 2", "a  b"]
+    assert s["rows"] == 2 and s["last_rows"][-1]["Wing Lift Report 2"] == 0.04
+
+
+def test_unaligned_table_is_still_read():
+    s = logs.summarize("Iteration  Continuity  X-momentum\n1  1.0e+00  2.0e+00\n")
+    assert s["last_rows"] == [{"Iteration": 1, "Continuity": 1.0, "X-momentum": 2.0}]
+
+
 def test_no_licence_data_leaks():
     out = logs.tail(LOG) + str(logs.summarize(LOG))
     assert FAKE_KEY not in out and "flex.example.com" not in out and "1999@" not in out
