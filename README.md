@@ -8,11 +8,12 @@ such as Claude Code, Claude Desktop or any other MCP client:
 - **read a `.sim` file without STAR-CCM+ and without a licence**: version, mesh size, regions, boundary
   conditions with their values, global parameters, physics models, reports, stopping criteria and the full
   history of every monitor;
+- **compare two `.sim` files**: which parameters, conditions, models and settings change between two cases;
 - **read solver logs**: the iteration table, AMG divergences, reversed flow, limited cells and stopping
   criteria, with licence keys masked;
 - **search the documentation of your own installation**, including the user guide and the Java API reference,
   so macros are written against methods that exist;
-- **run Java macros on a running simulation**, through a batch client, with guard rails;
+- **read the reports and run Java macros on a running simulation**, through a batch client, with guard rails;
 - **work without the screen**: open a `.sim` on a server with no window, run long macros in the background and
   get scenes and plots as images, also with the computer locked.
 
@@ -24,6 +25,9 @@ for you.
 > Siemens Digital Industries Software. This repository contains no Siemens code or documentation: the
 > documentation tools read the files of *your* local installation.
 
+**[User guide](docs/guide.md)**: what to ask your assistant, every tool with its parameters, complete examples and
+what to do when something fails.
+
 ## Tools
 
 | Tool | What it does | Needs STAR-CCM+ installed |
@@ -33,11 +37,13 @@ for you.
 | `starccm_sim_boundaries` | Boundary types, options and active values (for example Mach `${Minlet}` = 0.8) | no¹ |
 | `starccm_sim_monitors` | List of monitors, or the stored history of one (residuals, CD, CL…), raw and, for residuals with automatic normalization, normalized as in the Residuals plot | no |
 | `starccm_sim_find` / `starccm_sim_object` | Find any object and show all its settings with references resolved | no |
+| `starccm_sim_compare` | What changes between two `.sim` files: settings, parameters, and objects that only one of them has. Results, scenes and mesh are counted apart | no¹ |
 | `starccm_log_summary` / `starccm_log_tail` | Iteration table, grouped solver events, filtered tail | no |
 | `starccm_docs_search` / `starccm_docs_page` | Full-text search of the local user guide | yes |
 | `starccm_api_lookup` | Classes, inheritance and exact method signatures from the local Java API reference | yes |
 | `starccm_session_list` | Running servers: port, clients and open simulation (Windows) | no |
 | `starccm_session_info` | Read-only snapshot of a running simulation | yes |
+| `starccm_session_reports` | Values of the reports of a running simulation, without writing a macro | yes |
 | `starccm_run_macro` | Run a checked Java macro on a running simulation, waiting for it or in the background | yes |
 | `starccm_image` | Render a scene or a plot to PNG | yes |
 | `starccm_server_start` / `starccm_server_stop` | Open a `.sim` on a server without a GUI, and close it | yes |
@@ -50,30 +56,46 @@ for you.
 
 You need Python 3.10 or newer. The `.sim` and log tools are plain Python and run anywhere. The session tools
 (`starccm_session_*`, `starccm_run_macro`, `starccm_image`, `starccm_server_*` and `starccm_job_*`) are
-Windows-only for now.
+Windows-only for now. Some of the tools need STAR-CCM+ on the same computer, as the table says.
+
+### With one command
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Git](https://git-scm.com/downloads) installed,
+`uvx` downloads the server from this repository and runs it. For **Claude Code**:
+
+```bash
+claude mcp add starccm -- uvx --from git+https://github.com/RHerAle/starccm-mcp starccm-mcp
+```
+
+For **Claude Desktop**, in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "starccm": { "command": "uvx", "args": ["--from", "git+https://github.com/RHerAle/starccm-mcp", "starccm-mcp"] }
+  }
+}
+```
+
+To update, run `uvx --refresh --from git+https://github.com/RHerAle/starccm-mcp starccm-mcp` once, close it with
+Ctrl+C and restart your client. The package is not on PyPI yet.
+
+### From a clone
 
 ```bash
 git clone https://github.com/RHerAle/starccm-mcp
 cd starccm-mcp
 python -m venv .venv
 .venv\Scripts\pip install -e .
-```
-
-Add it to **Claude Code**:
-
-```bash
 claude mcp add starccm -- C:\path\to\starccm-mcp\.venv\Scripts\starccm-mcp.exe
 ```
 
-Or to **Claude Desktop**, in `claude_desktop_config.json`:
+In Claude Desktop, the `command` is that same `starccm-mcp.exe`, with no `args`. To update, `git pull` and restart your
+client.
 
-```json
-{
-  "mcpServers": {
-    "starccm": { "command": "C:\\path\\to\\starccm-mcp\\.venv\\Scripts\\starccm-mcp.exe" }
-  }
-}
-```
+### Check that it works
+
+Restart your client and ask: "What is in `C:\cases\wing.sim`?", with the path of one of your files.
 
 The installation is found under `C:\Program Files\Siemens\*\STAR-CCM+*`. If yours is somewhere else, set
 `STARCCM_HOME` to the folder that contains `star\` and `doc\`.
@@ -84,7 +106,7 @@ The installation is found under `C:\Program Files\Siemens\*\STAR-CCM+*`. If your
 
 | `licence` | What it starts | What you can do |
 |---|---|---|
-| `readonly` (default) | `-readonly`: no licence is used, but the licence server has to be reachable | Read the setup of the simulation. STAR-CCM+ refuses to run reports, render images or change anything |
+| `readonly` (default) | `-readonly`: no licence is used, but the licence server has to be reachable | Read the setup of the simulation and the last value of the monitored reports. STAR-CCM+ refuses to run reports, render images or change anything |
 | `power` | `-power`: a Power Session | Everything |
 | `default` | the normal licence | Everything |
 
@@ -138,8 +160,8 @@ With 2502 on Windows, a server started this way listens on every network interfa
   `name@iteration.sim` next to your file, and closes the server if nobody else is connected. Every macro here
   runs with `-noexit` and a last macro that disconnects, which avoids both.
 - **Licences.** `starccm_server_start` with `licence` set to `power` or `default` uses a licence, and keeps it until
-  `starccm_server_stop`. `starccm_session_info`, `starccm_run_macro` and `starccm_image` start a batch client that
-  connects to a server already running. In the output of the 43 batch clients checked with 2502, the word
+  `starccm_server_stop`. `starccm_session_info`, `starccm_session_reports`, `starccm_run_macro` and `starccm_image`
+  start a batch client that connects to a server already running. In the output of the 43 batch clients checked with 2502, the word
   "licence" or "license" does not appear.
 - **Only its own servers are closed.** `starccm_server_stop` never touches the ones you opened. Each job has a small
   process that watches it; if that one dies, the server is still recognised by its process id and start time, and
@@ -157,7 +179,7 @@ Siemens does not document the format. This is what was observed on files saved b
 - From byte N to the end of the file, each line is one object written as a Python-like dict, and object
   `r` sits on line `r + 2`.
 - Integers with an `L` suffix are Java longs: references to other objects, and also some counts and offsets
-  (`CellCount`, `dataKey`, `ObjectId`). Integers without the suffix (`NumberSamples`, `MaxCycles`, `Selected`)
+  (`CellCount`, `dataKey`, `ObjectId`), which the reader tells apart by the name of the field. Integers without the suffix (`NumberSamples`, `MaxCycles`, `Selected`)
   are plain values, even when they equal a record number, and the reader never follows them. Checked on files
   from 2021.1.1, 2210, 2502 and 2510.
 - The boundary type sits under `StageableConditionType.BoundaryType` in files from 2310, 2502 and 2510, and
@@ -183,6 +205,11 @@ Only the object state is parsed, never the mesh or the solution arrays. On the a
 
 - Tested with STAR-CCM+ **2502 (20.02.008)** on Windows 11. The `.sim` reader has also been run on files saved
   with 2021.1.1, 2210 and 2510. Other versions are untested; reports are welcome.
+- `starccm_sim_compare` was checked on pairs of files saved by 2502 whose differences were known. Between files of
+  different versions (2210 and 2502, 2502 and 2510) it works, but it also lists what only one of the versions writes.
+- `starccm_session_reports` was checked on a read-only server: the last values of 23 monitored reports equal the ones that
+  STAR-CCM+ had computed with a licence. Computing them at that moment, which needs a licence, is only tested with a
+  simulated server.
 - Solution fields stored in the `.sim`, such as density on a boundary, are not exposed yet.
 - An expression's stored value is the last one STAR-CCM+ evaluated; the definition is always current.
 - The session list reads the open simulation from the GUI window title, and a window with several simulations
@@ -199,14 +226,35 @@ Only the object state is parsed, never the mesh or the solution arrays. On the a
 .venv\Scripts\python -m pytest
 ```
 
-The tests build a tiny synthetic `.sim` and a synthetic log, so they need neither STAR-CCM+ nor real files.
+The tests build a tiny synthetic `.sim` and a synthetic log, so they need neither STAR-CCM+ nor real files. GitHub runs
+them on Linux and Windows for every pull request.
+
+`.github/workflows/release.yml` publishes a version on PyPI and in the MCP registry when its tag is pushed.
+[`docs/releasing.md`](docs/releasing.md) has the steps.
 
 ## En español
 
 Servidor MCP no oficial para STAR-CCM+. Lee un `.sim` sin abrir STAR-CCM+ ni gastar licencia: contornos con
-sus valores, parámetros, modelos, criterios de parada e historial de los monitores. También lee el log, busca
-en el manual y el javadoc de tu propia instalación y lanza macros contra una sesión abierta, con
-comprobaciones para evitar errores que la tumben (no son un sandbox). Instalación y uso, arriba. Licencia
+sus valores, parámetros, modelos, criterios de parada e historial de los monitores. Compara dos `.sim` y dice qué
+cambia entre ellos. También lee el log y busca en el manual y el javadoc de tu propia instalación. Con una simulación
+abierta, da los valores de los informes, saca imágenes y lanza macros, con comprobaciones para evitar errores que la
+tumben (no son un sandbox). Y puede abrir él mismo un `.sim` sin ventana y dejar un cálculo largo en segundo plano.
+
+No hay que aprenderse las herramientas: se le pide al asistente en castellano y él elige. Por ejemplo:
+
+- «¿Qué modelos y condiciones de contorno tiene `C:\casos\ala.sim`?»
+- «¿Qué cambia entre `ala_a.sim` y `ala_b.sim`?»
+- «Abre `ala.sim` en solo lectura y dime los valores de los informes»
+- «¿Por qué ha divergido? El log es `C:\casos\ala.log`»
+
+Para instalarlo en Claude Code, con [uv](https://docs.astral.sh/uv/getting-started/installation/) y
+[Git](https://git-scm.com/downloads) instalados:
+
+```bash
+claude mcp add starccm -- uvx --from git+https://github.com/RHerAle/starccm-mcp starccm-mcp
+```
+
+La [guía de uso](docs/guide.md), en inglés, explica cada herramienta con sus parámetros y trae ejemplos completos. Licencia
 GPL-3.0-only: si lo redistribuyes, modificado o no, tu versión debe seguir siendo GPL, conservar la atribución
 a este proyecto en sus avisos legales y, si está modificada, indicarlo (detalles en `NOTICE`).
 

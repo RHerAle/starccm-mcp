@@ -28,11 +28,12 @@ from . import compare, docs, jobs, logs, paths, session, simfile
 
 mcp = MCPServer("starccm_mcp", instructions=(
     "Tools for Simcenter STAR-CCM+. starccm_sim_* read .sim files without a licence, and starccm_sim_compare says "
-    "what changes between two; starccm_log_* read solver logs; starccm_docs_* and starccm_api_lookup search the local documentation; starccm_session_*, "
-    "starccm_run_macro and starccm_image act on a running simulation, with or without a GUI. starccm_server_start "
-    "opens a .sim without a GUI, so no screen control is needed; ask the user before opening one with a licence. "
+    "what changes between two; starccm_log_* read solver logs; starccm_docs_* and starccm_api_lookup search the local "
+    "documentation; starccm_session_*, starccm_run_macro and starccm_image act on a running simulation, with or "
+    "without a GUI. starccm_server_start opens a .sim without a GUI, so no screen control is needed; ask the user "
+    "before opening one with a licence. starccm_session_reports gives the values of the reports without a macro. "
     "Before any macro: run starccm_session_info, check every API call with starccm_api_lookup, and ask the user "
-    "before setting allow_risky. starccm_session_reports gives the values of the reports, so that needs no macro. For anything longer than a few minutes use background=True and starccm_job_status."))
+    "before setting allow_risky. For anything longer than a few minutes use background=True and starccm_job_status."))
 
 
 def _ro(title: str) -> ToolAnnotations:
@@ -502,9 +503,9 @@ async def starccm_image(
 async def starccm_server_start(
     path: SimPath,
     licence: Annotated[Literal["readonly", "power", "default"], Field(
-        description="readonly: look at the simulation without using a licence; no reports, images or changes. power: "
-                    "Power Session (Power on Demand reads the key from LM_PROJECT). default: the normal licence. The "
-                    "last two use licence time: only after the user agreed")] = "readonly",
+        description="readonly: look at the simulation without using a licence; it cannot compute reports, render or "
+                    "change anything. power: Power Session (Power on Demand reads the key from LM_PROJECT). default: "
+                    "the normal licence. The last two use licence time: only after the user agreed")] = "readonly",
     processes: Annotated[int, Field(description="Parallel processes (-np)", ge=1, le=256)] = 1,
     wait_s: Annotated[int, Field(description="Seconds to wait until it is ready", ge=0, le=1500)] = 300,
 ) -> str:
