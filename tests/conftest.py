@@ -48,7 +48,7 @@ STATE = [
     # Integers written without L are plain values, even when they equal a record number (23 is the StarLog,
     # 25 an IntegerValue, 21 the CD report, 2 the SimulationIterator, 3 the Region).
     "{'ClassName': 'star.common.MonitorIterationStoppingCriterion', 'PresentationName': 'CD Criterion', "
-    "'IsUsed': true, 'IsSatisfied': false, 'CriterionType': 29L}",  # 28
+    "'IsUsed': true, 'IsSatisfied': false, 'CriterionType': 29L, 'CriterionMinLimitType': 30L, 'Monitor': 17L}",  # 28
     "{'ClassName': 'star.common.MonitorIterationStoppingCriterionAsymptoticType', 'MaxWidth': 30L, "
     "'Normalized': true, 'NumberSamples': 23, 'StartIteration': 0, 'SteppingCriterionSatisfiedIteration': 3}",  # 29
     "{'ClassName': 'star.common.ScalarPhysicalQuantity', 'Value': 0.0001, 'Units': 0L}",  # 30

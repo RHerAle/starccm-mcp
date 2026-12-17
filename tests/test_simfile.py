@@ -99,6 +99,8 @@ def test_overview_criterion_keeps_plain_ints(sim_path):
     asym = crit["settings"]["CriterionType"]
     assert asym["object"] == "[MonitorIterationStoppingCriterionAsymptoticType #29]"
     assert (asym["NumberSamples"], asym["SteppingCriterionSatisfiedIteration"]) == (23, 3)
+    assert set(crit["settings"]) == {"CriterionType", "Monitor"}  # not the settings of the types that are not in use
+    assert crit["settings"]["Monitor"].startswith("CD Monitor")
 
 
 def test_boundary_type_on_the_boundary_record(sim_2210_path):
