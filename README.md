@@ -25,7 +25,7 @@ for you.
 > Siemens Digital Industries Software. This repository contains no Siemens code or documentation: the
 > documentation tools read the files of *your* local installation.
 
-**[User guide](docs/guide.md)**: what to ask your assistant, every tool with its parameters, complete examples and
+**[User guide](https://github.com/RHerAle/starccm-mcp/blob/main/docs/guide.md)**: what to ask your assistant, every tool with its parameters, complete examples and
 what to do when something fails.
 
 ## Tools
@@ -60,11 +60,11 @@ Windows-only for now. Some of the tools need STAR-CCM+ on the same computer, as 
 
 ### With one command
 
-With [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Git](https://git-scm.com/downloads) installed,
-`uvx` downloads the server from this repository and runs it. For **Claude Code**:
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed, `uvx` downloads the server from
+[PyPI](https://pypi.org/project/starccm-mcp/) and runs it. For **Claude Code**:
 
 ```bash
-claude mcp add starccm -- uvx --from git+https://github.com/RHerAle/starccm-mcp starccm-mcp
+claude mcp add starccm -- uvx starccm-mcp
 ```
 
 For **Claude Desktop**, in `claude_desktop_config.json`:
@@ -72,13 +72,12 @@ For **Claude Desktop**, in `claude_desktop_config.json`:
 ```json
 {
   "mcpServers": {
-    "starccm": { "command": "uvx", "args": ["--from", "git+https://github.com/RHerAle/starccm-mcp", "starccm-mcp"] }
+    "starccm": { "command": "uvx", "args": ["starccm-mcp"] }
   }
 }
 ```
 
-To update, run `uvx --refresh --from git+https://github.com/RHerAle/starccm-mcp starccm-mcp` once, close it with
-Ctrl+C and restart your client. The package is not on PyPI yet.
+To update, run `uvx --refresh starccm-mcp` once, close it with Ctrl+C and restart your client.
 
 ### From a clone
 
@@ -231,7 +230,7 @@ The tests build a tiny synthetic `.sim` and a synthetic log, so they need neithe
 them on Linux and Windows for every pull request.
 
 `.github/workflows/release.yml` publishes a version on PyPI and in the MCP registry when its tag is pushed.
-[`docs/releasing.md`](docs/releasing.md) has the steps.
+[`docs/releasing.md`](https://github.com/RHerAle/starccm-mcp/blob/main/docs/releasing.md) has the steps.
 
 ## En español
 
@@ -248,31 +247,30 @@ No hay que aprenderse las herramientas: se le pide al asistente en castellano y 
 - «Abre `ala.sim` en solo lectura y dime los valores de los informes»
 - «¿Por qué ha divergido? El log es `C:\casos\ala.log`»
 
-Para instalarlo en Claude Code, con [uv](https://docs.astral.sh/uv/getting-started/installation/) y
-[Git](https://git-scm.com/downloads) instalados:
+Para instalarlo en Claude Code, con [uv](https://docs.astral.sh/uv/getting-started/installation/) instalado:
 
 ```bash
-claude mcp add starccm -- uvx --from git+https://github.com/RHerAle/starccm-mcp starccm-mcp
+claude mcp add starccm -- uvx starccm-mcp
 ```
 
-La [guía de uso](docs/guide.md), en inglés, explica cada herramienta con sus parámetros y trae ejemplos completos. Licencia
+La [guía de uso](https://github.com/RHerAle/starccm-mcp/blob/main/docs/guide.md), en inglés, explica cada herramienta con sus parámetros y trae ejemplos completos. Licencia
 GPL-3.0-only: si lo redistribuyes, modificado o no, tu versión debe seguir siendo GPL, conservar la atribución
 a este proyecto en sus avisos legales y, si está modificada, indicarlo (detalles en `NOTICE`).
 
 ## Licence
 
-© 2026 RHerAle. Code under GPL-3.0-only ([`LICENSE`](LICENSE)), with additional terms under section 7 of the
-GPL ([`NOTICE`](NOTICE)): every copy and every modified version must keep the author attribution in its
+© 2026 RHerAle. Code under GPL-3.0-only ([`LICENSE`](https://github.com/RHerAle/starccm-mcp/blob/main/LICENSE)), with additional terms under section 7 of the
+GPL ([`NOTICE`](https://github.com/RHerAle/starccm-mcp/blob/main/NOTICE)): every copy and every modified version must keep the author attribution in its
 legal notices, and a modified version must be marked as different from the original and must not be
 presented as the original.
 
 ## Forks and variants
 
-If you publish a variant, please make it a GitHub fork and add it to [`VARIANTS.md`](VARIANTS.md) with a pull
+If you publish a variant, please make it a GitHub fork and add it to [`VARIANTS.md`](https://github.com/RHerAle/starccm-mcp/blob/main/VARIANTS.md) with a pull
 request, so other users can find it. This is a request, not a licence condition.
 
 ## Contributing
 
 Pull requests are welcome, with no agreement to sign: contributions are licensed under the same terms as
 the project, and each commit carries a `Signed-off-by` line (`git commit -s`). See
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
+[`CONTRIBUTING.md`](https://github.com/RHerAle/starccm-mcp/blob/main/CONTRIBUTING.md).

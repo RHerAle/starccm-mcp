@@ -34,7 +34,5 @@ is stored: PyPI and the registry trust the workflow itself.
    git push origin v0.1.0
    ```
 
-4. Follow the run in the *Actions* tab. PyPI never accepts the same version twice, so a mistake needs a new number.
-
-After the first version, change the installation in the README: `uvx starccm-mcp` takes the place of
-`uvx --from git+https://github.com/RHerAle/starccm-mcp starccm-mcp`.
+4. Follow the run in the *Actions* tab, and approve the upload there if the environment has a required reviewer. PyPI never
+   accepts the same version twice, so a mistake needs a new number.

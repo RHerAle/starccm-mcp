@@ -37,6 +37,11 @@ def test_links_inside_the_guide():
     assert set(re.findall(r"\]\(#([^)]+)\)", GUIDE)) <= anchors
 
 
+def test_links_of_the_readme_work_on_pypi():
+    """PyPI shows the README too, and there a relative link leads nowhere."""
+    assert re.findall(r"\]\((?!https?://|#)[^)]*\)", README) == []
+
+
 def test_files_for_publishing_agree():
     """What the release workflow and the MCP registry check: same version, and the server name in the README."""
     version = re.search(r'^version = "(.*)"$', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
